@@ -720,9 +720,18 @@ function getNextTrackInPool(dir = 1) {
   return pool[nextIdx] || null;
 }
 
+function getEffectiveDuration() {
+  const track = tracks.find((t) => t.id === currentTrackId);
+  const decodedDur = track && Number.isFinite(track.durationSec) && track.durationSec > 0
+    ? track.durationSec
+    : 0;
+  if (decodedDur > 0) return decodedDur;
+  return Number.isFinite(audioEl.duration) && audioEl.duration > 0 ? audioEl.duration : 0;
+}
+
 function updateMediaSessionPosition() {
   if (!("mediaSession" in navigator) || typeof navigator.mediaSession.setPositionState !== "function") return;
-  const dur = audioEl.duration;
+  const dur = getEffectiveDuration();
   if (!Number.isFinite(dur) || dur <= 0) return;
   const cur = Math.max(0, Math.min(audioEl.currentTime || 0, dur));
   try {
@@ -806,10 +815,13 @@ function playTrackById(id) {
   }
 
   setupMediaSession(track);
+  updateMediaSessionPosition();
   updateMiniPlayer(track);
   updateActiveTrackRowHighlight();
   if (!document.hidden) {
     populateSheet(track);
+    const dur = getEffectiveDuration();
+    if (dur > 0) document.getElementById("seekDurText").textContent = formatTime(dur);
   }
 }
 
@@ -902,12 +914,14 @@ function setupMediaSession(track) {
   safeHandler("nexttrack", () => playAdjacent(1));
   safeHandler("seekto", (details) => {
     if (details.seekTime != null && Number.isFinite(details.seekTime)) {
+      const dur = getEffectiveDuration();
+      const target = dur > 0 ? Math.max(0, Math.min(details.seekTime, dur)) : Math.max(0, details.seekTime);
       const now = Date.now();
       lastManualSeekAt = now;
-      lastObservedTime = details.seekTime;
+      lastObservedTime = target;
       playbackStartedWallMs = now;
-      playbackStartAudioPos = details.seekTime;
-      audioEl.currentTime = details.seekTime;
+      playbackStartAudioPos = target;
+      audioEl.currentTime = target;
       updateMediaSessionPosition();
     }
   });
@@ -1043,13 +1057,14 @@ function initSeekEvents() {
     const pct = `${(ratio * 100).toFixed(2)}%`;
     fill.style.width = pct;
     knob.style.left = pct;
-    if (audioEl.duration && isFinite(audioEl.duration)) {
-      curText.textContent = formatTime(ratio * audioEl.duration);
+    const dur = getEffectiveDuration();
+    if (dur > 0) {
+      curText.textContent = formatTime(ratio * dur);
     }
   }
 
   area.addEventListener("pointerdown", (e) => {
-    if (!audioEl.duration || !isFinite(audioEl.duration)) return;
+    if (getEffectiveDuration() <= 0) return;
     isUserSeeking = true;
     area.setPointerCapture(e.pointerId);
     previewRatio(getRatioFromEvent(e));
@@ -1064,9 +1079,10 @@ function initSeekEvents() {
     if (!isUserSeeking) return;
     const ratio = getRatioFromEvent(e);
     isUserSeeking = false;
-    if (audioEl.duration && isFinite(audioEl.duration)) {
-      const target = ratio * audioEl.duration;
-      if (target >= audioEl.duration - 0.35) {
+    const dur = getEffectiveDuration();
+    if (dur > 0) {
+      const target = ratio * dur;
+      if (target >= dur - 0.35) {
         playAdjacent(1);
       } else {
         lastManualSeekAt = Date.now();
@@ -1480,7 +1496,7 @@ async function initApp() {
   });
 
   audioEl.addEventListener("pause", () => {
-    const dur = audioEl.duration;
+    const dur = getEffectiveDuration();
     const cur = audioEl.currentTime || 0;
     const nearEnd = Number.isFinite(dur) && dur > 1.5 && (audioEl.ended || (dur - cur) <= 0.7);
     if (isTransitioning || (!userPaused && nearEnd)) {
@@ -1491,19 +1507,22 @@ async function initApp() {
     if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
   });
 
-  audioEl.addEventListener("loadedmetadata", () => {
-    if (!document.hidden && Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
-      document.getElementById("seekDurText").textContent = formatTime(audioEl.duration);
+  const syncEffectiveDuration = () => {
+    const dur = getEffectiveDuration();
+    if (!document.hidden && dur > 0) {
+      document.getElementById("seekDurText").textContent = formatTime(dur);
     }
     updateMediaSessionPosition();
-  });
+  };
+  audioEl.addEventListener("loadedmetadata", syncEffectiveDuration);
+  audioEl.addEventListener("durationchange", syncEffectiveDuration);
 
   audioEl.addEventListener("ended", () => {
     advanceToNextTrack("ended");
   });
 
   audioEl.addEventListener("seeked", () => {
-    const dur = audioEl.duration;
+    const dur = getEffectiveDuration();
     const cur = audioEl.currentTime || 0;
     if (!isTransitioning && !isUserSeeking && !audioEl.paused && !userPaused && isLoopWrapDetected(cur, dur)) {
       advanceToNextTrack("seeked-loop-wrap");
@@ -1514,16 +1533,17 @@ async function initApp() {
   });
 
   audioEl.addEventListener("timeupdate", () => {
-    const dur = audioEl.duration || 0;
+    const dur = getEffectiveDuration();
     const cur = audioEl.currentTime || 0;
 
     if (!document.hidden && dur > 0) {
-      const pct = `${Math.min(100, (cur / dur) * 100).toFixed(2)}%`;
+      const clampedCur = Math.min(cur, dur);
+      const pct = `${Math.min(100, (clampedCur / dur) * 100).toFixed(2)}%`;
       document.getElementById("miniProgressFill").style.width = pct;
       if (!isUserSeeking) {
         document.getElementById("seekFill").style.width = pct;
         document.getElementById("seekKnob").style.left = pct;
-        document.getElementById("seekCurText").textContent = formatTime(cur);
+        document.getElementById("seekCurText").textContent = formatTime(clampedCur);
       }
       document.getElementById("seekDurText").textContent = formatTime(dur);
     }
@@ -1587,15 +1607,16 @@ async function initApp() {
     updateActiveTrackRowHighlight();
     syncPlayButtons();
 
-    const dur = audioEl.duration || 0;
+    const dur = getEffectiveDuration();
     const cur = audioEl.currentTime || 0;
     if (dur > 0) {
-      const pct = `${Math.min(100, (cur / dur) * 100).toFixed(2)}%`;
+      const clampedCur = Math.min(cur, dur);
+      const pct = `${Math.min(100, (clampedCur / dur) * 100).toFixed(2)}%`;
       document.getElementById("miniProgressFill").style.width = pct;
       if (!isUserSeeking) {
         document.getElementById("seekFill").style.width = pct;
         document.getElementById("seekKnob").style.left = pct;
-        document.getElementById("seekCurText").textContent = formatTime(cur);
+        document.getElementById("seekCurText").textContent = formatTime(clampedCur);
       }
       document.getElementById("seekDurText").textContent = formatTime(dur);
     }

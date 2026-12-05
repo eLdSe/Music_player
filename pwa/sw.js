@@ -1,10 +1,10 @@
-const CACHE_NAME = "soundpulse-pwa-v10";
+const CACHE_NAME = "soundpulse-pwa-v11";
 const CORE_ASSETS = [
   "./",
   "./index.html",
-  "./index.html?v=10",
-  "./styles.css?v=10",
-  "./app.js?v=10",
+  "./index.html?v=11",
+  "./styles.css?v=11",
+  "./app.js?v=11",
   "./manifest.json",
   "./apple-touch-icon.png",
   "./icon-512.png",
