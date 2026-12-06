@@ -510,11 +510,407 @@ function parseFileName(fileName) {
   return { artist: "Неизвестный исполнитель", title: base.trim() || "Трек" };
 }
 
+// ==================== Native Zero-Dep ID3v2 & M4A Tag / Cover Parser ====================
+function detectImageMime(bytes, fallback = "image/jpeg") {
+  if (!bytes || bytes.length < 4) return fallback;
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "image/png";
+  if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) return "image/gif";
+  if (bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+      bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return "image/webp";
+  return fallback;
+}
+
+function bytesToBase64(bytes) {
+  let binary = "";
+  const chunk = 8192;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function encodeCoverDataUrl(bytes, mimeHint) {
+  if (!bytes || bytes.length < 32) return Promise.resolve(null);
+  const mime = detectImageMime(bytes, mimeHint || "image/jpeg");
+  const rawUrl = `data:${mime};base64,${bytesToBase64(bytes)}`;
+
+  if (bytes.length <= 95 * 1024 || typeof Image === "undefined" || typeof document === "undefined") {
+    return Promise.resolve(rawUrl);
+  }
+
+  return new Promise((resolve) => {
+    try {
+      const img = new Image();
+      const timer = setTimeout(() => resolve(rawUrl), 2500);
+      img.onload = () => {
+        clearTimeout(timer);
+        try {
+          const maxDim = 512;
+          const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+          const w = Math.max(1, Math.round(img.width * scale));
+          const h = Math.max(1, Math.round(img.height * scale));
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) return resolve(rawUrl);
+          ctx.drawImage(img, 0, 0, w, h);
+          const out = canvas.toDataURL("image/jpeg", 0.84);
+          resolve(out && out.length < rawUrl.length ? out : rawUrl);
+        } catch (_) {
+          resolve(rawUrl);
+        }
+      };
+      img.onerror = () => {
+        clearTimeout(timer);
+        resolve(rawUrl);
+      };
+      img.src = rawUrl;
+    } catch (_) {
+      resolve(rawUrl);
+    }
+  });
+}
+
+function undoUnsync(bytes) {
+  const out = [];
+  for (let i = 0; i < bytes.length; i++) {
+    out.push(bytes[i]);
+    if (bytes[i] === 0xff && i + 1 < bytes.length && bytes[i + 1] === 0x00) {
+      i++;
+    }
+  }
+  return new Uint8Array(out);
+}
+
+function decodeId3Text(bytes, encoding) {
+  if (!bytes || !bytes.length) return "";
+  try {
+    let text = "";
+    if (encoding === 0) {
+      let hasHigh = false;
+      for (let i = 0; i < bytes.length; i++) {
+        if (bytes[i] >= 0xc0) { hasHigh = true; break; }
+      }
+      if (hasHigh) {
+        try {
+          text = new TextDecoder("windows-1251").decode(bytes);
+        } catch (_) {
+          text = new TextDecoder("iso-8859-1").decode(bytes);
+        }
+      } else {
+        text = new TextDecoder("iso-8859-1").decode(bytes);
+      }
+    } else if (encoding === 1) {
+      if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+        text = new TextDecoder("utf-16le").decode(bytes.subarray(2));
+      } else if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+        text = new TextDecoder("utf-16be").decode(bytes.subarray(2));
+      } else {
+        text = new TextDecoder("utf-16le").decode(bytes);
+      }
+    } else if (encoding === 2) {
+      text = new TextDecoder("utf-16be").decode(bytes);
+    } else {
+      text = new TextDecoder("utf-8").decode(bytes);
+    }
+    return text.replace(/\0+$/g, "").replace(/\0/g, " ").trim();
+  } catch (_) {
+    return "";
+  }
+}
+
+function readAscii(bytes, offset, len) {
+  let s = "";
+  for (let i = 0; i < len && offset + i < bytes.length; i++) {
+    s += String.fromCharCode(bytes[offset + i]);
+  }
+  return s;
+}
+
+function parseId3v2Bytes(u8) {
+  if (!u8 || u8.length < 10 || u8[0] !== 0x49 || u8[1] !== 0x44 || u8[2] !== 0x33) return null;
+  const verMajor = u8[3];
+  if (verMajor < 2 || verMajor > 4) return null;
+  const flags = u8[5];
+  const tagSize = ((u8[6] & 0x7f) << 21) | ((u8[7] & 0x7f) << 14) | ((u8[8] & 0x7f) << 7) | (u8[9] & 0x7f);
+  const tagEnd = Math.min(u8.length, 10 + tagSize);
+
+  let body = u8.subarray(10, tagEnd);
+  if ((flags & 0x80) && verMajor < 4) {
+    body = undoUnsync(body);
+  }
+
+  let pos = 0;
+  if ((flags & 0x40) && body.length >= 4) {
+    if (verMajor === 3) {
+      const extSize = ((body[0] << 24) >>> 0) | (body[1] << 16) | (body[2] << 8) | body[3];
+      pos += 4 + extSize;
+    } else if (verMajor === 4) {
+      const extSize = ((body[0] & 0x7f) << 21) | ((body[1] & 0x7f) << 14) | ((body[2] & 0x7f) << 7) | (body[3] & 0x7f);
+      pos += extSize;
+    }
+  }
+
+  let title = "";
+  let artist = "";
+  let coverBytes = null;
+  let coverMime = "image/jpeg";
+
+  while (pos < body.length) {
+    if (body[pos] === 0x00) break;
+    let frameId = "";
+    let frameSize = 0;
+    let frameFlags = 0;
+
+    if (verMajor === 2) {
+      if (pos + 6 > body.length) break;
+      frameId = readAscii(body, pos, 3);
+      frameSize = (body[pos + 3] << 16) | (body[pos + 4] << 8) | body[pos + 5];
+      pos += 6;
+    } else {
+      if (pos + 10 > body.length) break;
+      frameId = readAscii(body, pos, 4);
+      if (verMajor === 4 && (body[pos + 4] & 0x80) === 0 && (body[pos + 5] & 0x80) === 0 &&
+          (body[pos + 6] & 0x80) === 0 && (body[pos + 7] & 0x80) === 0) {
+        frameSize = ((body[pos + 4] & 0x7f) << 21) | ((body[pos + 5] & 0x7f) << 14) |
+                    ((body[pos + 6] & 0x7f) << 7) | (body[pos + 7] & 0x7f);
+      } else {
+        frameSize = ((body[pos + 4] << 24) >>> 0) | (body[pos + 5] << 16) | (body[pos + 6] << 8) | body[pos + 7];
+      }
+      frameFlags = (body[pos + 8] << 8) | body[pos + 9];
+      pos += 10;
+    }
+
+    if (frameSize <= 0 || pos + frameSize > body.length) break;
+    let payload = body.subarray(pos, pos + frameSize);
+    pos += frameSize;
+
+    if (verMajor === 4) {
+      if (frameFlags & 0x0002) payload = undoUnsync(payload);
+      if ((frameFlags & 0x0001) && payload.length > 4) payload = payload.subarray(4);
+    }
+
+    if ((frameId === "TIT2" || frameId === "TT2") && payload.length > 1 && !title) {
+      title = decodeId3Text(payload.subarray(1), payload[0]);
+    } else if ((frameId === "TPE1" || frameId === "TP1") && payload.length > 1 && !artist) {
+      artist = decodeId3Text(payload.subarray(1), payload[0]);
+    } else if (frameId === "APIC" && payload.length > 16 && !coverBytes) {
+      const enc = payload[0];
+      let i = 1;
+      while (i < payload.length && payload[i] !== 0) i++;
+      const mimeStr = readAscii(payload, 1, i - 1).toLowerCase();
+      i += 2; // skip NUL + picture type byte
+      if (enc === 1 || enc === 2) {
+        while (i + 1 < payload.length && !(payload[i] === 0 && payload[i + 1] === 0)) i += 2;
+        i += 2;
+      } else {
+        while (i < payload.length && payload[i] !== 0) i++;
+        i += 1;
+      }
+      if (i < payload.length) {
+        coverBytes = payload.subarray(i);
+        coverMime = mimeStr.includes("/") ? mimeStr : "image/jpeg";
+      }
+    } else if (frameId === "PIC" && payload.length > 16 && !coverBytes) {
+      const enc = payload[0];
+      const fmt = readAscii(payload, 1, 3).toUpperCase();
+      let i = 5; // enc(1) + fmt(3) + picType(1)
+      if (enc === 1 || enc === 2) {
+        while (i + 1 < payload.length && !(payload[i] === 0 && payload[i + 1] === 0)) i += 2;
+        i += 2;
+      } else {
+        while (i < payload.length && payload[i] !== 0) i++;
+        i += 1;
+      }
+      if (i < payload.length) {
+        coverBytes = payload.subarray(i);
+        coverMime = fmt === "PNG" ? "image/png" : "image/jpeg";
+      }
+    }
+  }
+
+  return { title, artist, coverBytes, coverMime };
+}
+
+function findMp4Box(u8, start, end, targetType) {
+  let pos = start;
+  while (pos + 8 <= end) {
+    let size = ((u8[pos] << 24) >>> 0) | (u8[pos + 1] << 16) | (u8[pos + 2] << 8) | u8[pos + 3];
+    const type = readAscii(u8, pos + 4, 4);
+    let hdr = 8;
+    if (size === 1 && pos + 16 <= end) {
+      const hi = ((u8[pos + 8] << 24) >>> 0) | (u8[pos + 9] << 16) | (u8[pos + 10] << 8) | u8[pos + 11];
+      const lo = ((u8[pos + 12] << 24) >>> 0) | (u8[pos + 13] << 16) | (u8[pos + 14] << 8) | u8[pos + 15];
+      size = hi * 4294967296 + lo;
+      hdr = 16;
+    } else if (size === 0) {
+      size = end - pos;
+    }
+    if (size < hdr || pos + size > end) break;
+    if (type === targetType) {
+      return { start: pos + hdr, end: pos + size };
+    }
+    pos += size;
+  }
+  return null;
+}
+
+async function parseMp4Metadata(blob) {
+  let offset = 0;
+  const total = blob.size || 0;
+  let moovBuf = null;
+  let guard = 0;
+
+  while (offset + 8 <= total && guard++ < 64) {
+    const hdrBuf = await blob.slice(offset, Math.min(total, offset + 16)).arrayBuffer();
+    const h = new Uint8Array(hdrBuf);
+    if (h.length < 8) break;
+    let size = ((h[0] << 24) >>> 0) | (h[1] << 16) | (h[2] << 8) | h[3];
+    const type = readAscii(h, 4, 4);
+    if (size === 1 && h.length >= 16) {
+      const hi = ((h[8] << 24) >>> 0) | (h[9] << 16) | (h[10] << 8) | h[11];
+      const lo = ((h[12] << 24) >>> 0) | (h[13] << 16) | (h[14] << 8) | h[15];
+      size = hi * 4294967296 + lo;
+    } else if (size === 0) {
+      size = total - offset;
+    }
+    if (size < 8) break;
+    if (type === "moov" && size <= 8 * 1024 * 1024) {
+      moovBuf = new Uint8Array(await blob.slice(offset, Math.min(total, offset + size)).arrayBuffer());
+      break;
+    }
+    offset += size;
+  }
+
+  if (!moovBuf) return null;
+  const moov = findMp4Box(moovBuf, 0, moovBuf.length, "moov");
+  if (!moov) return null;
+  const udta = findMp4Box(moovBuf, moov.start, moov.end, "udta");
+  if (!udta) return null;
+  const meta = findMp4Box(moovBuf, udta.start, udta.end, "meta");
+  if (!meta || meta.start + 4 >= meta.end) return null;
+  const ilst = findMp4Box(moovBuf, meta.start + 4, meta.end, "ilst");
+  if (!ilst) return null;
+
+  let title = "";
+  let artist = "";
+  let coverBytes = null;
+  let pos = ilst.start;
+
+  while (pos + 8 <= ilst.end) {
+    const size = ((moovBuf[pos] << 24) >>> 0) | (moovBuf[pos + 1] << 16) | (moovBuf[pos + 2] << 8) | moovBuf[pos + 3];
+    if (size < 8 || pos + size > ilst.end) break;
+    const isNam = moovBuf[pos + 4] === 0xa9 && moovBuf[pos + 5] === 0x6e && moovBuf[pos + 6] === 0x61 && moovBuf[pos + 7] === 0x6d;
+    const isArt = moovBuf[pos + 4] === 0xa9 && moovBuf[pos + 5] === 0x41 && moovBuf[pos + 6] === 0x52 && moovBuf[pos + 7] === 0x54;
+    const isCovr = readAscii(moovBuf, pos + 4, 4) === "covr";
+
+    if (isNam || isArt || isCovr) {
+      const dataBox = findMp4Box(moovBuf, pos + 8, pos + size, "data");
+      if (dataBox && dataBox.start + 8 < dataBox.end) {
+        const val = moovBuf.subarray(dataBox.start + 8, dataBox.end);
+        if (isNam && !title) title = new TextDecoder("utf-8").decode(val).trim();
+        else if (isArt && !artist) artist = new TextDecoder("utf-8").decode(val).trim();
+        else if (isCovr && !coverBytes) coverBytes = val;
+      }
+    }
+    pos += size;
+  }
+
+  return { title, artist, coverBytes, coverMime: detectImageMime(coverBytes) };
+}
+
+async function extractAudioMetadata(blob) {
+  if (!blob || typeof blob.slice !== "function" || !blob.size) {
+    return { title: "", artist: "", coverDataUrl: null };
+  }
+  try {
+    const headLen = Math.min(blob.size, 256 * 1024);
+    const headArr = new Uint8Array(await blob.slice(0, headLen).arrayBuffer());
+    let parsed = null;
+
+    if (headArr.length >= 10 && headArr[0] === 0x49 && headArr[1] === 0x44 && headArr[2] === 0x33) {
+      const tagSize = ((headArr[6] & 0x7f) << 21) | ((headArr[7] & 0x7f) << 14) | ((headArr[8] & 0x7f) << 7) | (headArr[9] & 0x7f);
+      let fullHead = headArr;
+      const needed = Math.min(blob.size, 10 + tagSize, 6 * 1024 * 1024);
+      if (needed > headArr.length) {
+        fullHead = new Uint8Array(await blob.slice(0, needed).arrayBuffer());
+      }
+      parsed = parseId3v2Bytes(fullHead);
+    } else if (headArr.length >= 8 && readAscii(headArr, 4, 4) === "ftyp") {
+      parsed = await parseMp4Metadata(blob);
+    }
+
+    if (!parsed) return { title: "", artist: "", coverDataUrl: null };
+    const coverDataUrl = parsed.coverBytes
+      ? await encodeCoverDataUrl(parsed.coverBytes, parsed.coverMime)
+      : null;
+    return {
+      title: parsed.title || "",
+      artist: parsed.artist || "",
+      coverDataUrl
+    };
+  } catch (err) {
+    console.warn("Metadata extraction skipped:", err);
+    return { title: "", artist: "", coverDataUrl: null };
+  }
+}
+
+async function backfillMissingCovers() {
+  let updatedAny = false;
+  for (let i = 0; i < tracks.length; i++) {
+    const t = tracks[i];
+    if (!t || t.metadataParsed || !t.blob) continue;
+    try {
+      const meta = await extractAudioMetadata(t.blob);
+      t.metadataParsed = true;
+      if (meta.coverDataUrl && !t.coverDataUrl) {
+        t.coverDataUrl = meta.coverDataUrl;
+        updatedAny = true;
+      }
+      if (meta.title && (!t.title || t.title.includes("_"))) {
+        t.title = meta.title;
+        updatedAny = true;
+      }
+      if (meta.artist && (!t.artist || t.artist === "Неизвестный исполнитель")) {
+        t.artist = meta.artist;
+        updatedAny = true;
+      }
+      await dbSaveTrack(t);
+    } catch (_) {
+      t.metadataParsed = true;
+    }
+  }
+  if (updatedAny) {
+    renderTrackList();
+    const cur = tracks.find((x) => x.id === currentTrackId);
+    if (cur) {
+      updateMiniPlayer(cur);
+      setupMediaSession(cur);
+      if (document.getElementById("playerSheet").classList.contains("open")) {
+        populateSheet(cur);
+      }
+    }
+  }
+}
+
 function renderFilterChips() {
   const row = document.getElementById("filterChipsRow");
+  const favCount = tracks.filter((t) => Boolean(t.isFavorite)).length;
   const chips = [
-    { key: "all", label: "Все", count: tracks.length, color: null }
+    { key: "all", label: "Все", count: tracks.length, color: null, isFavChip: false }
   ];
+
+  if (favCount > 0 || activeFilter === "favorites") {
+    chips.push({
+      key: "favorites",
+      label: "Любимые",
+      count: favCount,
+      color: null,
+      isFavChip: true
+    });
+  }
 
   modelLabels.vibes.forEach((vName, idx) => {
     const shortName = vName.split("/")[0].trim();
@@ -523,7 +919,8 @@ function renderFilterChips() {
       key: `vibe:${idx}`,
       label: shortName,
       count,
-      color: VIBE_COLORS[idx % VIBE_COLORS.length]
+      color: VIBE_COLORS[idx % VIBE_COLORS.length],
+      isFavChip: false
     });
   });
 
@@ -534,13 +931,15 @@ function renderFilterChips() {
         key: `genre:${gKey}`,
         label: GENRE_NAMES[gKey] || gKey,
         count,
-        color: null
+        color: null,
+        isFavChip: false
       });
     }
   });
 
   row.innerHTML = chips.map((c) => `
     <button class="filter-chip ${activeFilter === c.key ? "active" : ""}" data-filter="${c.key}" type="button">
+      ${c.isFavChip ? `<span class="chip-heart" aria-hidden="true">♥</span>` : ""}
       ${c.color ? `<span class="chip-dot" style="background:${c.color}"></span>` : ""}
       <span>${c.label}</span>
       <span class="chip-count">${c.count}</span>
@@ -559,7 +958,9 @@ function renderFilterChips() {
 function getFilteredTracks() {
   const q = document.getElementById("searchInput").value.trim().toLowerCase();
   return tracks.filter((t) => {
-    if (activeFilter.startsWith("vibe:")) {
+    if (activeFilter === "favorites") {
+      if (!t.isFavorite) return false;
+    } else if (activeFilter.startsWith("vibe:")) {
       const vIdx = parseInt(activeFilter.split(":")[1], 10);
       if (t.vibeIndex !== vIdx) return false;
     } else if (activeFilter.startsWith("genre:")) {
@@ -574,6 +975,31 @@ function getFilteredTracks() {
       (t.vibe || "").toLowerCase().includes(q)
     );
   });
+}
+
+function syncSheetFavButton(track) {
+  const btn = document.getElementById("btnSheetFav");
+  if (!btn) return;
+  const fav = Boolean(track && track.isFavorite);
+  btn.classList.toggle("is-fav", fav);
+  btn.setAttribute("aria-pressed", fav ? "true" : "false");
+  btn.setAttribute("aria-label", fav ? "Убрать из избранного" : "В избранное");
+}
+
+async function toggleFavorite(trackId) {
+  const track = tracks.find((t) => t.id === trackId);
+  if (!track) return;
+  track.isFavorite = !track.isFavorite;
+  try {
+    await dbSaveTrack(track);
+  } catch (err) {
+    console.warn("Failed to persist favorite:", err);
+  }
+  if ((inspectedTrackId || currentTrackId) === track.id) {
+    syncSheetFavButton(track);
+  }
+  renderFilterChips();
+  renderTrackList();
 }
 
 function formatTrackCount(n) {
@@ -633,9 +1059,12 @@ function renderTrackList() {
     const color = t.vibeColor || "#10b981";
     const pct = t.genreConfidence ? `${Math.round(t.genreConfidence * 100)}%` : "";
     const glyph = getCoverGlyph(t.title);
+    const hasCover = Boolean(t.coverDataUrl);
+    const isFav = Boolean(t.isFavorite);
     return `
       <div class="track-row ${t.id === currentTrackId ? "playing" : ""}" data-id="${t.id}" style="--row-vibe:${color};">
-        <div class="track-cover" aria-hidden="true">
+        <div class="track-cover ${hasCover ? "has-cover" : ""}" aria-hidden="true">
+          ${hasCover ? `<img class="track-cover-img" src="${t.coverDataUrl}" alt="" loading="lazy" />` : ""}
           <span class="track-cover-glyph">${escapeHtml(glyph)}</span>
           <span class="eq-mini"><i></i><i></i><i></i></span>
         </div>
@@ -653,18 +1082,31 @@ function renderTrackList() {
             <span class="track-artist-inline">· ${escapeHtml(t.artist)}</span>
           </div>
         </div>
-        <button class="btn-row-info" data-inspect="${t.id}" type="button" aria-label="AI анализ">
-          <svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
-            <circle cx="8" cy="8" r="6" />
-            <path d="M8 7v4M8 5h.01" stroke-linecap="round" />
-          </svg>
-        </button>
+        <div class="row-actions">
+          <button class="btn-row-fav ${isFav ? "is-fav" : ""}" data-fav="${t.id}" type="button" aria-label="${isFav ? "Убрать из избранного" : "В избранное"}">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 20.4l-1.35-1.23C5.8 14.78 2.6 11.88 2.6 8.32 2.6 5.42 4.88 3.2 7.75 3.2c1.64 0 3.22.77 4.25 1.98C13.03 3.97 14.61 3.2 16.25 3.2c2.87 0 5.15 2.22 5.15 5.12 0 3.56-3.2 6.46-8.05 10.86L12 20.4z" />
+            </svg>
+          </button>
+          <button class="btn-row-info" data-inspect="${t.id}" type="button" aria-label="AI анализ">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+              <circle cx="8" cy="8" r="6" />
+              <path d="M8 7v4M8 5h.01" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
       </div>
     `;
   }).join("");
 
   listEl.querySelectorAll(".track-row").forEach((row) => {
     row.addEventListener("click", (e) => {
+      const favBtn = e.target.closest("[data-fav]");
+      if (favBtn) {
+        e.stopPropagation();
+        toggleFavorite(favBtn.dataset.fav);
+        return;
+      }
       const inspectBtn = e.target.closest("[data-inspect]");
       if (inspectBtn) {
         e.stopPropagation();
@@ -759,11 +1201,21 @@ async function addAudioBlobs(fileEntries) {
     queueFill.style.width = `${Math.round((done / fileEntries.length) * 100)}%`;
 
     try {
-      const res = await analyzeTrackBlob(entry.blob);
+      const [res, meta] = await Promise.all([
+        analyzeTrackBlob(entry.blob),
+        extractAudioMetadata(entry.blob)
+      ]);
+      const finalTitle = meta.title || entry.title;
+      const finalArtist = (entry.artist === "Неизвестный исполнитель" && meta.artist)
+        ? meta.artist
+        : (meta.artist || entry.artist);
       const trackRecord = {
         id: `tr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        title: entry.title,
-        artist: entry.artist,
+        title: finalTitle,
+        artist: finalArtist,
+        coverDataUrl: meta.coverDataUrl || null,
+        metadataParsed: true,
+        isFavorite: false,
         blob: entry.blob,
         ...res
       };
@@ -939,21 +1391,45 @@ function updateMiniPlayer(track) {
   document.getElementById("miniTitle").textContent = track.title;
   document.getElementById("miniSub").textContent = `${track.artist} · ${track.vibeShort || ""}`;
   document.getElementById("miniProgressFill").style.background = color;
+
+  const miniArt = document.getElementById("miniArt");
+  const miniCover = document.getElementById("miniCoverImg");
+  if (miniArt && miniCover) {
+    if (track.coverDataUrl) {
+      miniCover.src = track.coverDataUrl;
+      miniCover.style.display = "block";
+      miniArt.classList.add("has-cover");
+    } else {
+      miniCover.removeAttribute("src");
+      miniCover.style.display = "none";
+      miniArt.classList.remove("has-cover");
+    }
+  }
 }
 
 function setupMediaSession(track) {
   if (!("mediaSession" in navigator)) return;
   const art180 = new URL("./apple-touch-icon.png", window.location.href).href;
   const art512 = new URL("./icon-512.png", window.location.href).href;
+  const artwork = [];
+  if (track.coverDataUrl) {
+    const mimeMatch = track.coverDataUrl.match(/^data:([^;]+);/);
+    artwork.push({
+      src: track.coverDataUrl,
+      sizes: "512x512",
+      type: mimeMatch ? mimeMatch[1] : "image/jpeg"
+    });
+  }
+  artwork.push(
+    { src: art180, sizes: "180x180", type: "image/png" },
+    { src: art512, sizes: "512x512", type: "image/png" }
+  );
 
   navigator.mediaSession.metadata = new MediaMetadata({
     title: track.title,
     artist: `${track.artist} · ${track.vibeShort || ""}`,
     album: `SoundPulse AI (${track.genreDisplay || "Музыка"})`,
-    artwork: [
-      { src: art180, sizes: "180x180", type: "image/png" },
-      { src: art512, sizes: "512x512", type: "image/png" }
-    ]
+    artwork
   });
   navigator.mediaSession.playbackState = "playing";
 
@@ -1036,6 +1512,28 @@ function populateSheet(track) {
   if (!track) return;
   const color = track.vibeColor || "#10b981";
   applyActiveVibeColor(color);
+  syncSheetFavButton(track);
+
+  const vizCard = document.getElementById("sheetVizCard");
+  const coverFrame = document.getElementById("sheetCoverFrame");
+  const coverImg = document.getElementById("sheetCoverImg");
+  const coverBg = document.getElementById("sheetCoverBg");
+  if (vizCard && coverFrame && coverImg && coverBg) {
+    if (track.coverDataUrl) {
+      coverImg.src = track.coverDataUrl;
+      coverBg.src = track.coverDataUrl;
+      coverFrame.style.display = "block";
+      coverBg.style.display = "block";
+      vizCard.classList.add("has-cover");
+    } else {
+      coverImg.removeAttribute("src");
+      coverBg.removeAttribute("src");
+      coverFrame.style.display = "none";
+      coverBg.style.display = "none";
+      vizCard.classList.remove("has-cover");
+    }
+  }
+
   document.getElementById("sheetVibeTitle").textContent = track.vibe || "—";
   document.getElementById("sheetVibeTitle").style.color = color;
   document.getElementById("sheetVibePct").textContent = track.vibeConfidence
@@ -1190,6 +1688,186 @@ function initSeekEvents() {
 
   area.addEventListener("pointerup", commitPointerSeek);
   area.addEventListener("pointercancel", () => { isUserSeeking = false; });
+}
+
+// ==================== Tactile iOS Swipe Gestures ====================
+let lastMiniSwipeAt = 0;
+
+function initSwipeGestures() {
+  const sheet = document.getElementById("playerSheet");
+  const sheetBody = sheet ? sheet.querySelector(".sheet-body") : null;
+  const stageShell = document.getElementById("sheetStageShell");
+  const panePlayer = document.getElementById("sheetPanePlayer");
+  const mini = document.getElementById("miniPlayer");
+
+  if (sheet) {
+    let startX = 0;
+    let startY = 0;
+    let startTime = 0;
+    let mode = null; // "close" | "track" | "ignore"
+    let lastDx = 0;
+    let lastDy = 0;
+
+    const resetSheetDrag = () => {
+      sheet.classList.remove("dragging");
+      sheet.style.transform = "";
+      if (stageShell) {
+        stageShell.classList.remove("swiping");
+        stageShell.style.transform = "";
+        stageShell.style.opacity = "";
+      }
+      mode = null;
+      lastDx = 0;
+      lastDy = 0;
+    };
+
+    sheet.addEventListener("touchstart", (e) => {
+      if (!sheet.classList.contains("open") || !e.touches || e.touches.length !== 1) return;
+      if (e.target && typeof e.target.closest === "function" && e.target.closest("#seekTouchArea")) {
+        mode = "ignore";
+        return;
+      }
+      const touch = e.touches[0];
+      startX = touch.clientX;
+      startY = touch.clientY;
+      startTime = Date.now();
+      lastDx = 0;
+      lastDy = 0;
+      mode = null;
+    }, { passive: true });
+
+    sheet.addEventListener("touchmove", (e) => {
+      if (mode === "ignore" || !e.touches || e.touches.length !== 1) return;
+      const touch = e.touches[0];
+      const dx = touch.clientX - startX;
+      const dy = touch.clientY - startY;
+
+      if (!mode) {
+        if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+        const canCloseDown = dy > 0 && dy > Math.abs(dx) * 1.2 && (!sheetBody || sheetBody.scrollTop <= 2);
+        const canSwipeTrack = Math.abs(dx) > Math.abs(dy) * 1.25 && panePlayer && panePlayer.classList.contains("active");
+        if (canCloseDown) {
+          mode = "close";
+          sheet.classList.add("dragging");
+        } else if (canSwipeTrack && stageShell) {
+          mode = "track";
+          stageShell.classList.add("swiping");
+        } else {
+          mode = "ignore";
+          return;
+        }
+      }
+
+      if (mode === "close") {
+        const clampedY = Math.max(0, dy);
+        lastDy = clampedY;
+        sheet.style.transform = `translate3d(0, ${clampedY}px, 0)`;
+        if (e.cancelable) e.preventDefault();
+      } else if (mode === "track" && stageShell) {
+        lastDx = dx;
+        const shift = dx * 0.45;
+        const fade = Math.max(0.55, 1 - Math.abs(dx) / 420);
+        stageShell.style.transform = `translate3d(${shift.toFixed(1)}px, 0, 0)`;
+        stageShell.style.opacity = fade.toFixed(2);
+        if (e.cancelable) e.preventDefault();
+      }
+    }, { passive: false });
+
+    const finishSheetTouch = () => {
+      if (!mode || mode === "ignore") {
+        mode = null;
+        return;
+      }
+      const elapsed = Math.max(1, Date.now() - startTime);
+      const curMode = mode;
+      const dx = lastDx;
+      const dy = lastDy;
+      resetSheetDrag();
+
+      if (curMode === "close") {
+        const velocity = dy / elapsed;
+        if (dy > 95 || (dy > 38 && velocity > 0.45)) {
+          sheet.classList.remove("open");
+        }
+      } else if (curMode === "track") {
+        const velocity = Math.abs(dx) / elapsed;
+        if (Math.abs(dx) > 62 || (Math.abs(dx) > 30 && velocity > 0.42)) {
+          if (dx < 0) playAdjacent(1);
+          else playAdjacent(-1);
+        }
+      }
+    };
+
+    sheet.addEventListener("touchend", finishSheetTouch, { passive: true });
+    sheet.addEventListener("touchcancel", resetSheetDrag, { passive: true });
+  }
+
+  if (mini) {
+    let mStartX = 0;
+    let mStartY = 0;
+    let mStartTime = 0;
+    let mMode = null;
+    let mDx = 0;
+
+    const resetMiniDrag = () => {
+      mini.classList.remove("swiping");
+      mini.style.transform = "";
+      mMode = null;
+      mDx = 0;
+    };
+
+    mini.addEventListener("touchstart", (e) => {
+      if (!e.touches || e.touches.length !== 1) return;
+      if (e.target && typeof e.target.closest === "function" && e.target.closest("button")) {
+        mMode = "ignore";
+        return;
+      }
+      mStartX = e.touches[0].clientX;
+      mStartY = e.touches[0].clientY;
+      mStartTime = Date.now();
+      mMode = null;
+      mDx = 0;
+    }, { passive: true });
+
+    mini.addEventListener("touchmove", (e) => {
+      if (mMode === "ignore" || !e.touches || e.touches.length !== 1) return;
+      const dx = e.touches[0].clientX - mStartX;
+      const dy = e.touches[0].clientY - mStartY;
+      if (!mMode) {
+        if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
+        if (Math.abs(dx) > Math.abs(dy) * 1.3) {
+          mMode = "track";
+          mini.classList.add("swiping");
+        } else {
+          mMode = "ignore";
+          return;
+        }
+      }
+      if (mMode === "track") {
+        mDx = dx;
+        mini.style.transform = `translate3d(${(dx * 0.35).toFixed(1)}px, 0, 0)`;
+        if (e.cancelable) e.preventDefault();
+      }
+    }, { passive: false });
+
+    mini.addEventListener("touchend", () => {
+      if (mMode !== "track") {
+        mMode = null;
+        return;
+      }
+      const dx = mDx;
+      const elapsed = Math.max(1, Date.now() - mStartTime);
+      resetMiniDrag();
+      lastMiniSwipeAt = Date.now();
+      const velocity = Math.abs(dx) / elapsed;
+      if (Math.abs(dx) > 52 || (Math.abs(dx) > 26 && velocity > 0.4)) {
+        if (dx < 0) playAdjacent(1);
+        else playAdjacent(-1);
+      }
+    }, { passive: true });
+
+    mini.addEventListener("touchcancel", resetMiniDrag, { passive: true });
+  }
 }
 
 // ==================== Audius Search & Direct Download ====================
@@ -1370,6 +2048,7 @@ async function initApp() {
   initDspTables();
   initVizBars();
   initSeekEvents();
+  initSwipeGestures();
   setAudioSessionPlayback();
   audioEl.loop = true;
 
@@ -1395,6 +2074,7 @@ async function initApp() {
   renderFilterChips();
   renderTrackList();
   updateStatsView();
+  backfillMissingCovers().catch(() => {});
 
   // Load labels.json + MusicAudioNetV2 ONNX model
   const statusDot = document.getElementById("aiStatusDot");
@@ -1544,9 +2224,25 @@ async function initApp() {
     }
   });
 
-  document.getElementById("miniOpenSheet").addEventListener("click", () => openInspectorSheet(currentTrackId, "player"));
+  const btnSheetFav = document.getElementById("btnSheetFav");
+  if (btnSheetFav) {
+    btnSheetFav.addEventListener("click", () => {
+      const id = inspectedTrackId || currentTrackId;
+      if (id) toggleFavorite(id);
+    });
+  }
+
+  document.getElementById("miniOpenSheet").addEventListener("click", () => {
+    if (Date.now() - lastMiniSwipeAt < 280) return;
+    openInspectorSheet(currentTrackId, "player");
+  });
   const miniArt = document.getElementById("miniArt");
-  if (miniArt) miniArt.addEventListener("click", () => openInspectorSheet(currentTrackId, "player"));
+  if (miniArt) {
+    miniArt.addEventListener("click", () => {
+      if (Date.now() - lastMiniSwipeAt < 280) return;
+      openInspectorSheet(currentTrackId, "player");
+    });
+  }
   document.getElementById("btnCloseSheet").addEventListener("click", () => {
     document.getElementById("playerSheet").classList.remove("open");
   });

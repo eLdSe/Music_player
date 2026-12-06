@@ -626,8 +626,35 @@ html, body {
   display: none;
 }
 
+.track-cover-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.track-cover.has-cover .track-cover-glyph {
+  display: none;
+}
+
+.track-row.playing .track-cover.has-cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(5, 5, 8, 0.52);
+  z-index: 1;
+}
+
 .track-cover .eq-mini {
   display: none;
+  position: relative;
+  z-index: 2;
+}
+
+.track-row.playing .track-cover.has-cover .eq-mini {
+  color: #ffffff;
 }
 
 .track-row.playing .track-cover .eq-mini {
@@ -699,9 +726,17 @@ html, body {
   color: var(--muted);
 }
 
+.row-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.btn-row-fav,
 .btn-row-info {
-  width: 38px;
-  height: 38px;
+  width: 34px;
+  height: 36px;
   border-radius: 50%;
   background: transparent;
   border: none;
@@ -714,10 +749,30 @@ html, body {
   transition: transform 0.25s var(--spring), background 0.2s ease, color 0.2s ease;
 }
 
+.btn-row-fav:active,
 .btn-row-info:active {
-  transform: scale(0.9);
+  transform: scale(0.86);
   background: rgba(255, 255, 255, 0.08);
   color: var(--text);
+}
+
+.btn-row-fav.is-fav {
+  color: #ff5c8a;
+}
+
+.btn-row-fav.is-fav svg path {
+  fill: #ff5c8a;
+  stroke: #ff5c8a;
+}
+
+.chip-heart {
+  color: #ff5c8a;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.filter-chip.active .chip-heart {
+  color: #e11d48;
 }
 
 /* Live 3-bar mini equalizer (GPU transform-only) */
@@ -1074,6 +1129,11 @@ html, body {
   gap: 11px;
 }
 
+.mini-player.swiping {
+  transition: none !important;
+  will-change: transform;
+}
+
 .mini-art {
   width: 40px;
   height: 40px;
@@ -1085,6 +1145,37 @@ html, body {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  position: relative;
+  overflow: hidden;
+}
+
+.mini-cover-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.mini-art.has-cover .eq-mini {
+  opacity: 0;
+  position: relative;
+  z-index: 2;
+  color: #ffffff;
+  transition: opacity 0.2s ease;
+}
+
+.is-playing .mini-art.has-cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(5, 5, 8, 0.44);
+  z-index: 1;
+}
+
+.is-playing .mini-art.has-cover .eq-mini {
+  opacity: 1;
 }
 
 .mini-info {
@@ -1322,11 +1413,22 @@ html, body {
   display: block;
 }
 
+.sheet-backdrop.dragging {
+  transition: none !important;
+  will-change: transform;
+}
+
 /* ==================== Now Playing Centerpiece Stage ==================== */
 .stage-shell {
-  margin-bottom: 24px;
+  margin-bottom: 22px;
   border-radius: 28px;
   padding: 6px;
+  transition: transform 0.34s var(--spring), opacity 0.24s ease;
+}
+
+.stage-shell.swiping {
+  transition: none !important;
+  will-change: transform, opacity;
 }
 
 .viz-card {
@@ -1341,6 +1443,57 @@ html, body {
   padding: 18px;
   position: relative;
   overflow: hidden;
+  transition: height 0.32s var(--spring);
+}
+
+.viz-card.has-cover {
+  height: 312px;
+}
+
+.stage-cover-bg {
+  position: absolute;
+  inset: -14px;
+  width: calc(100% + 28px);
+  height: calc(100% + 28px);
+  object-fit: cover;
+  filter: blur(26px) saturate(135%);
+  opacity: 0.24;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.viz-card > :not(.stage-cover-bg) {
+  position: relative;
+  z-index: 1;
+}
+
+.stage-cover-frame {
+  width: 146px;
+  height: 146px;
+  margin: 4px auto;
+  border-radius: 20px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    0 16px 38px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(0, 0, 0, 0.4);
+  flex-shrink: 0;
+}
+
+.stage-cover-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.viz-card.has-cover .viz-bars {
+  height: 40px;
+  padding: 2px 0;
+}
+
+.viz-card.has-cover .viz-bar {
+  height: 40px;
 }
 
 .stage-top {
@@ -1405,7 +1558,46 @@ html, body {
 
 /* ==================== Now Playing Meta & Scrubber ==================== */
 .now-meta {
-  margin-bottom: 18px;
+  margin-bottom: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.now-meta-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.btn-fav-sheet {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--hairline);
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: transform 0.25s var(--spring), background 0.22s ease, color 0.22s ease, border-color 0.22s ease;
+}
+
+.btn-fav-sheet:active {
+  transform: scale(0.86);
+}
+
+.btn-fav-sheet.is-fav {
+  color: #ff5c8a;
+  background: rgba(255, 92, 138, 0.14);
+  border-color: rgba(255, 92, 138, 0.35);
+}
+
+.btn-fav-sheet.is-fav svg path {
+  fill: #ff5c8a;
+  stroke: #ff5c8a;
 }
 
 .now-title {

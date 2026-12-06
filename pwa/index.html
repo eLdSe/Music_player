@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=12" />
+  <link rel="stylesheet" href="./styles.css?v=13" />
   <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/ort.min.js"></script>
 </head>
 <body>
@@ -276,6 +276,7 @@
       <div class="mini-player" id="miniPlayer">
         <div class="mini-inner">
           <div class="mini-art" id="miniArt" aria-hidden="true">
+            <img class="mini-cover-img" id="miniCoverImg" alt="" style="display:none;" />
             <span class="eq-mini"><i></i><i></i><i></i></span>
           </div>
           <div class="mini-info" id="miniOpenSheet">
@@ -353,14 +354,19 @@
       <div class="sheet-body">
         <!-- TAB A: NOW PLAYING STAGE -->
         <div class="sheet-pane active" id="sheetPanePlayer">
-          <div class="bezel-shell stage-shell">
+          <div class="bezel-shell stage-shell" id="sheetStageShell">
             <div class="bezel-core viz-card" id="sheetVizCard">
+              <img class="stage-cover-bg" id="sheetCoverBg" alt="" aria-hidden="true" style="display:none;" />
               <div class="stage-top">
                 <div class="stage-vibe-wrap">
                   <span class="stage-eyebrow">Настроение AI</span>
                   <div class="stage-vibe-title" id="sheetVibeTitle">—</div>
                 </div>
                 <div class="stage-pct num" id="sheetVibePct">—</div>
+              </div>
+
+              <div class="stage-cover-frame" id="sheetCoverFrame" style="display:none;">
+                <img class="stage-cover-img" id="sheetCoverImg" alt="" />
               </div>
 
               <div class="viz-bars" id="sheetVizBars"></div>
@@ -372,8 +378,15 @@
           </div>
 
           <div class="now-meta">
-            <div class="now-title" id="sheetTrackTitle">Трек не выбран</div>
-            <div class="now-artist" id="sheetTrackArtist">—</div>
+            <div class="now-meta-text">
+              <div class="now-title" id="sheetTrackTitle">Трек не выбран</div>
+              <div class="now-artist" id="sheetTrackArtist">—</div>
+            </div>
+            <button class="btn-fav-sheet" id="btnSheetFav" type="button" aria-label="В избранное" title="В избранное">
+              <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 20.4l-1.35-1.23C5.8 14.78 2.6 11.88 2.6 8.32 2.6 5.42 4.88 3.2 7.75 3.2c1.64 0 3.22.77 4.25 1.98C13.03 3.97 14.61 3.2 16.25 3.2c2.87 0 5.15 2.22 5.15 5.12 0 3.56-3.2 6.46-8.05 10.86L12 20.4z" />
+              </svg>
+            </button>
           </div>
 
           <!-- Touch Seek Bar -->
@@ -454,6 +467,6 @@
   </div>
 
   <audio id="audioEl" playsinline preload="auto" loop></audio>
-  <script src="./app.js?v=12"></script>
+  <script src="./app.js?v=13"></script>
 </body>
 </html>
