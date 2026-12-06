@@ -576,10 +576,51 @@ function getFilteredTracks() {
   });
 }
 
+function formatTrackCount(n) {
+  const mod100 = n % 100;
+  const mod10 = n % 10;
+  if (mod100 >= 11 && mod100 <= 14) return `${n} треков`;
+  if (mod10 === 1) return `${n} трек`;
+  if (mod10 >= 2 && mod10 <= 4) return `${n} трека`;
+  return `${n} треков`;
+}
+
+function applyActiveVibeColor(color) {
+  if (color && document.documentElement && document.documentElement.style) {
+    document.documentElement.style.setProperty("--active-vibe", color);
+  }
+}
+
+function getCoverGlyph(title) {
+  const m = String(title || "").match(/[A-Za-zА-Яа-яЁё0-9]/);
+  return m ? m[0].toUpperCase() : "♪";
+}
+
+function setSheetTab(tabName) {
+  document.querySelectorAll(".seg-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.sheetTab === tabName);
+  });
+  const playerPane = document.getElementById("sheetPanePlayer");
+  const aiPane = document.getElementById("sheetPaneAi");
+  if (playerPane) playerPane.classList.toggle("active", tabName === "player");
+  if (aiPane) aiPane.classList.toggle("active", tabName === "ai");
+}
+
 function renderTrackList() {
   const listEl = document.getElementById("trackList");
   const emptyBox = document.getElementById("emptyLibraryBox");
+  const heroActions = document.getElementById("libraryHeroActions");
+  const countSub = document.getElementById("libraryCountSub");
   const filtered = getFilteredTracks();
+
+  if (countSub) {
+    countSub.textContent = activeFilter === "all"
+      ? `${formatTrackCount(tracks.length)} · офлайн`
+      : `${formatTrackCount(filtered.length)} из ${tracks.length}`;
+  }
+  if (heroActions) {
+    heroActions.style.display = filtered.length > 0 ? "grid" : "none";
+  }
 
   if (filtered.length === 0) {
     listEl.innerHTML = "";
@@ -589,27 +630,31 @@ function renderTrackList() {
 
   emptyBox.style.display = "none";
   listEl.innerHTML = filtered.map((t) => {
-    const isPlaying = t.id === currentTrackId && !audioEl.paused;
     const color = t.vibeColor || "#10b981";
     const pct = t.genreConfidence ? `${Math.round(t.genreConfidence * 100)}%` : "";
+    const glyph = getCoverGlyph(t.title);
     return `
-      <div class="track-row ${t.id === currentTrackId ? "playing" : ""}" data-id="${t.id}">
+      <div class="track-row ${t.id === currentTrackId ? "playing" : ""}" data-id="${t.id}" style="--row-vibe:${color};">
+        <div class="track-cover" aria-hidden="true">
+          <span class="track-cover-glyph">${escapeHtml(glyph)}</span>
+          <span class="eq-mini"><i></i><i></i><i></i></span>
+        </div>
         <div class="track-main">
           <div class="track-line1">
             <span class="track-title">${escapeHtml(t.title)}</span>
             <span class="track-dur">${formatTime(t.durationSec)}</span>
           </div>
           <div class="track-line2">
-            <span class="vibe-pill" style="background:${color}22; color:${color};">
+            <span class="vibe-pill" style="background:${color}1f; color:${color};">
               <span class="chip-dot" style="background:${color}; width:5px; height:5px;"></span>
               ${escapeHtml(t.vibeShort || "Анализ…")}
             </span>
             <span class="genre-tag">${escapeHtml(t.genreDisplay || "—")} ${pct}</span>
-            <span>· ${escapeHtml(t.artist)}</span>
+            <span class="track-artist-inline">· ${escapeHtml(t.artist)}</span>
           </div>
         </div>
         <button class="btn-row-info" data-inspect="${t.id}" type="button" aria-label="AI анализ">
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+          <svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
             <circle cx="8" cy="8" r="6" />
             <path d="M8 7v4M8 5h.01" stroke-linecap="round" />
           </svg>
@@ -623,7 +668,7 @@ function renderTrackList() {
       const inspectBtn = e.target.closest("[data-inspect]");
       if (inspectBtn) {
         e.stopPropagation();
-        openInspectorSheet(inspectBtn.dataset.inspect);
+        openInspectorSheet(inspectBtn.dataset.inspect, "ai");
         return;
       }
       playTrackById(row.dataset.id);
@@ -633,11 +678,18 @@ function renderTrackList() {
 
 function updateStatsView() {
   document.getElementById("statTotalTracks").textContent = String(tracks.length);
+  const domTitle = document.getElementById("statDominantVibe");
+  const domPct = document.getElementById("statDominantPct");
+  const domSub = document.getElementById("statDominantSub");
+
   if (tracks.length === 0) {
     document.getElementById("statAvgBpm").textContent = "—";
     document.getElementById("statAvgEnergy").textContent = "—";
     document.getElementById("statStorageMb").textContent = "0 МБ";
     document.getElementById("statVibeBars").innerHTML = "";
+    if (domTitle) domTitle.textContent = "Добавьте треки";
+    if (domPct) domPct.textContent = "—";
+    if (domSub) domSub.textContent = "Нейросеть покажет баланс настроений после анализа библиотеки";
     return;
   }
 
@@ -652,23 +704,45 @@ function updateStatsView() {
   document.getElementById("statAvgEnergy").textContent = `${Math.round((sumEnergy / tracks.length) * 100)}%`;
   document.getElementById("statStorageMb").textContent = `${(totalBytes / (1024 * 1024)).toFixed(1)} МБ`;
 
-  const barsHtml = modelLabels.vibes.map((vName, idx) => {
+  let bestIdx = 0;
+  let bestCnt = -1;
+  const counts = modelLabels.vibes.map((vName, idx) => {
     const cnt = tracks.filter((t) => t.vibeIndex === idx).length;
-    const pct = Math.round((cnt / tracks.length) * 100);
-    const color = VIBE_COLORS[idx % VIBE_COLORS.length];
-    return `
-      <div class="bar-list-row">
+    if (cnt > bestCnt) { bestCnt = cnt; bestIdx = idx; }
+    return { vName, idx, cnt, pct: Math.round((cnt / tracks.length) * 100), color: VIBE_COLORS[idx % VIBE_COLORS.length] };
+  });
+
+  const leader = counts[bestIdx];
+  if (leader && domTitle && domPct && domSub) {
+    domTitle.textContent = leader.vName;
+    domTitle.style.color = leader.color;
+    domPct.textContent = `${leader.pct}%`;
+    domPct.style.color = leader.color;
+    domSub.textContent = `${formatTrackCount(leader.cnt)} из ${tracks.length} относятся к этому настроению`;
+  }
+
+  const barsEl = document.getElementById("statVibeBars");
+  barsEl.innerHTML = counts.map((c) => `
+      <div class="bar-list-row clickable" data-stat-vibe="${c.idx}">
         <div class="bar-list-head">
-          <span>${escapeHtml(vName)}</span>
-          <span class="num" style="color:var(--muted)">${cnt} (${pct}%)</span>
+          <span>${escapeHtml(c.vName)}</span>
+          <span class="num" style="color:var(--muted)">${c.cnt} (${c.pct}%)</span>
         </div>
         <div class="bar-track">
-          <div class="bar-fill" style="width:${pct}%; background:${color};"></div>
+          <div class="bar-fill" style="width:${c.pct}%; background:${c.color};"></div>
         </div>
       </div>
-    `;
-  }).join("");
-  document.getElementById("statVibeBars").innerHTML = barsHtml;
+    `).join("");
+
+  barsEl.querySelectorAll("[data-stat-vibe]").forEach((row) => {
+    row.addEventListener("click", () => {
+      activeFilter = `vibe:${row.dataset.statVibe}`;
+      renderFilterChips();
+      renderTrackList();
+      const libTab = document.querySelector('[data-target="viewLibrary"]');
+      if (libTab) libTab.click();
+    });
+  });
 }
 
 async function addAudioBlobs(fileEntries) {
@@ -859,10 +933,12 @@ function updateMiniPlayer(track) {
     mini.classList.remove("visible");
     return;
   }
+  const color = track.vibeColor || "#10b981";
+  applyActiveVibeColor(color);
   mini.classList.add("visible");
   document.getElementById("miniTitle").textContent = track.title;
   document.getElementById("miniSub").textContent = `${track.artist} · ${track.vibeShort || ""}`;
-  document.getElementById("miniProgressFill").style.background = track.vibeColor || "#10b981";
+  document.getElementById("miniProgressFill").style.background = color;
 }
 
 function setupMediaSession(track) {
@@ -933,11 +1009,25 @@ function playAdjacent(dir) {
   playTrackById(nextTrack.id);
 }
 
-function openInspectorSheet(id) {
+function playRandomTrack() {
+  const list = getFilteredTracks();
+  const pool = list.length ? list : tracks;
+  if (!pool.length) return;
+  if (pool.length === 1) {
+    playTrackById(pool[0].id);
+    return;
+  }
+  const candidates = pool.filter((t) => t.id !== currentTrackId);
+  const pick = candidates[Math.floor(Math.random() * candidates.length)] || pool[0];
+  playTrackById(pick.id);
+}
+
+function openInspectorSheet(id, initialTab = "player") {
   const track = tracks.find((t) => t.id === id) || tracks.find((t) => t.id === currentTrackId);
   if (!track) return;
   inspectedTrackId = track.id;
   populateSheet(track);
+  setSheetTab(initialTab);
   document.getElementById("playerSheet").classList.add("open");
   startVisualizerLoop();
 }
@@ -945,6 +1035,7 @@ function openInspectorSheet(id) {
 function populateSheet(track) {
   if (!track) return;
   const color = track.vibeColor || "#10b981";
+  applyActiveVibeColor(color);
   document.getElementById("sheetVibeTitle").textContent = track.vibe || "—";
   document.getElementById("sheetVibeTitle").style.color = color;
   document.getElementById("sheetVibePct").textContent = track.vibeConfidence
@@ -992,10 +1083,10 @@ function populateSheet(track) {
   document.getElementById("sheetGenresList").innerHTML = genresHtml;
 }
 
-// ==================== 12-Bar FFT Visualizer ====================
+// ==================== 20-Bar GPU-Safe Visualizer ====================
 function initVizBars() {
   const container = document.getElementById("sheetVizBars");
-  container.innerHTML = Array.from({ length: 12 }, () => `<div class="viz-bar"></div>`).join("");
+  container.innerHTML = Array.from({ length: 20 }, () => `<div class="viz-bar"></div>`).join("");
 }
 
 function startVisualizerLoop() {
@@ -1011,8 +1102,9 @@ function startVisualizerLoop() {
     const color = track?.vibeColor || "#10b981";
 
     if (!sheetOpen || document.hidden || audioEl.paused) {
-      bars.forEach((bar) => {
-        bar.style.height = "5px";
+      bars.forEach((bar, i) => {
+        const rest = 0.08 + Math.sin(i * 0.55) * 0.03;
+        bar.style.transform = `scaleY(${rest.toFixed(3)})`;
         bar.style.background = color;
       });
       vizRafId = null;
@@ -1024,14 +1116,15 @@ function startVisualizerLoop() {
     const energy = track?.energy || 0.75;
     const beatSec = 60 / Math.max(40, bpm);
     const phase = (time % beatSec) / beatSec;
-    const beatPulse = Math.sin(phase * Math.PI); // Pulse with the track's real beat
+    const beatPulse = Math.sin(phase * Math.PI);
 
     bars.forEach((bar, i) => {
-      const harmonic = Math.sin(time * 5.2 + i * 0.9) * 0.5 + 0.5;
-      const sub = Math.cos(time * 3.1 + i * 1.3) * 0.3 + 0.3;
-      const weight = (beatPulse * 0.55 + harmonic * 0.30 + sub * 0.15) * energy;
-      const h = Math.max(5, Math.min(42, Math.round(weight * 44)));
-      bar.style.height = `${h}px`;
+      const centerBias = 1 - Math.abs((i - 9.5) / 11) * 0.32;
+      const harmonic = Math.sin(time * 5.4 + i * 0.65) * 0.5 + 0.5;
+      const sub = Math.cos(time * 3.1 + i * 1.15) * 0.3 + 0.3;
+      const weight = (beatPulse * 0.52 + harmonic * 0.33 + sub * 0.15) * energy * centerBias;
+      const scale = Math.max(0.08, Math.min(1, weight * 1.08));
+      bar.style.transform = `scaleY(${scale.toFixed(3)})`;
       bar.style.background = color;
     });
 
@@ -1352,10 +1445,10 @@ async function initApp() {
     }
 
     statusDot.className = "status-dot ready";
-    statusText.textContent = "AI готов";
+    statusText.textContent = "AI";
   } catch (err) {
     statusDot.className = "status-dot error";
-    statusText.textContent = "Офлайн / Ошибка AI";
+    statusText.textContent = "Офлайн";
     lastAiError = err.message || String(err);
     console.error("ONNX init error:", err);
   }
@@ -1364,8 +1457,28 @@ async function initApp() {
   const fileInput = document.getElementById("fileInput");
   document.getElementById("btnAddFiles").addEventListener("click", () => fileInput.click());
   document.getElementById("btnEmptyAdd").addEventListener("click", () => fileInput.click());
+  const btnImportHero = document.getElementById("btnImportHero");
+  if (btnImportHero) btnImportHero.addEventListener("click", () => fileInput.click());
   document.getElementById("btnEmptyGoDownload").addEventListener("click", () => {
     document.querySelector('[data-target="viewDownload"]').click();
+  });
+
+  const btnPlayAll = document.getElementById("btnPlayAll");
+  if (btnPlayAll) {
+    btnPlayAll.addEventListener("click", () => {
+      const list = getFilteredTracks();
+      const pool = list.length ? list : tracks;
+      if (pool.length) playTrackById(pool[0].id);
+    });
+  }
+  const btnShuffleAll = document.getElementById("btnShuffleAll");
+  if (btnShuffleAll) btnShuffleAll.addEventListener("click", playRandomTrack);
+  const btnSheetShuffle = document.getElementById("btnSheetShuffle");
+  if (btnSheetShuffle) btnSheetShuffle.addEventListener("click", playRandomTrack);
+  const btnOpenAiTab = document.getElementById("btnOpenAiTab");
+  if (btnOpenAiTab) btnOpenAiTab.addEventListener("click", () => setSheetTab("ai"));
+  document.querySelectorAll(".seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => setSheetTab(btn.dataset.sheetTab || "player"));
   });
 
   fileInput.addEventListener("change", async (e) => {
@@ -1431,7 +1544,9 @@ async function initApp() {
     }
   });
 
-  document.getElementById("miniOpenSheet").addEventListener("click", () => openInspectorSheet(currentTrackId));
+  document.getElementById("miniOpenSheet").addEventListener("click", () => openInspectorSheet(currentTrackId, "player"));
+  const miniArt = document.getElementById("miniArt");
+  if (miniArt) miniArt.addEventListener("click", () => openInspectorSheet(currentTrackId, "player"));
   document.getElementById("btnCloseSheet").addEventListener("click", () => {
     document.getElementById("playerSheet").classList.remove("open");
   });
@@ -1629,6 +1744,8 @@ async function initApp() {
 
 function syncPlayButtons() {
   const playing = !audioEl.paused;
+  const shell = document.getElementById("appShell");
+  if (shell) shell.classList.toggle("is-playing", playing);
   document.getElementById("miniPlaySvg").style.display = playing ? "none" : "block";
   document.getElementById("miniPauseSvg").style.display = playing ? "block" : "none";
   document.getElementById("sheetPlaySvg").style.display = playing ? "none" : "block";

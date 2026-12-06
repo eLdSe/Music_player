@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#0a0a0c" />
+  <meta name="theme-color" content="#050507" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="SoundPulse" />
@@ -11,34 +11,42 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
   <link rel="icon" type="image/png" href="./apple-touch-icon.png" />
-  <link rel="stylesheet" href="./styles.css?v=11" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css?v=12" />
   <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/ort.min.js"></script>
 </head>
 <body>
-  <div class="app-shell">
-    <!-- Top Bar -->
+  <div class="app-shell" id="appShell">
+    <!-- Subtle Atmospheric Ambient Glow (reacts to active track vibe) -->
+    <div class="ambient-glow" aria-hidden="true"></div>
+
+    <!-- Compact Top Bar -->
     <header class="topbar">
       <div class="topbar-inner">
         <div class="brand">
           <div class="brand-mark" aria-hidden="true">
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-              <path d="M3 11V5M6.5 13V3M10 10V6M13.5 12V4" />
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+              <path d="M2.5 10.5V5.5M6 13V3M9.5 10V6M13 12V4" />
             </svg>
           </div>
           <span class="brand-name">SoundPulse</span>
         </div>
 
-        <div class="ai-status" id="aiStatusPill">
-          <span class="status-dot" id="aiStatusDot"></span>
-          <span id="aiStatusText">ONNX v2…</span>
-        </div>
+        <div class="topbar-actions">
+          <button class="ai-status" id="aiStatusPill" type="button" aria-label="Статус нейросети">
+            <span class="status-dot" id="aiStatusDot"></span>
+            <span id="aiStatusText">AI…</span>
+          </button>
 
-        <button class="btn-add" id="btnAddFiles" type="button">
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-            <path d="M8 3v10M3 8h10" />
-          </svg>
-          <span>Файлы</span>
-        </button>
+          <button class="btn-top-add" id="btnAddFiles" type="button" aria-label="Добавить треки">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M8 3v10M3 8h10" />
+            </svg>
+            <span>Файлы</span>
+          </button>
+        </div>
         <input id="fileInput" type="file" accept="audio/*,.mp3,.m4a,.mp4,.wav,.flac,.ogg,.aac,.opus" multiple hidden />
       </div>
     </header>
@@ -47,13 +55,46 @@
     <main class="view-container">
       <!-- VIEW 1: LIBRARY -->
       <section class="view-panel active" id="viewLibrary">
+        <div class="page-head">
+          <div>
+            <h1 class="page-title">Медиатека</h1>
+            <p class="page-subtitle num" id="libraryCountSub">0 треков · офлайн</p>
+          </div>
+        </div>
+
+        <!-- Hero Play / Shuffle Strip (shown when library has tracks) -->
+        <div class="hero-actions" id="libraryHeroActions" style="display:none;">
+          <button class="btn-hero-primary" id="btnPlayAll" type="button">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor">
+              <path d="M4 2.5l10 5.5-10 5.5V2.5z" />
+            </svg>
+            <span>Слушать</span>
+          </button>
+          <button class="btn-hero-secondary" id="btnShuffleAll" type="button">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2 4.5h2.5c1.5 0 2.5 1.5 3.5 3.5s2 3.5 3.5 3.5H14" />
+              <path d="M12 9.5l2 2-2 2" />
+              <path d="M2 11.5h2.5c1.1 0 2-.8 2.7-2" />
+              <path d="M9.3 6.5c.7-1.2 1.5-2 2.2-2H14" />
+              <path d="M12 2.5l2 2-2 2" />
+            </svg>
+            <span>Перемешать</span>
+          </button>
+        </div>
+
+        <!-- Search & Vibe Filter Pills -->
         <div class="controls-strip">
-          <div class="search-row">
-            <input id="searchInput" class="search-input" type="search" placeholder="Поиск трека, артиста, жанра…" autocomplete="off" />
+          <div class="search-field">
+            <svg class="search-icon" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+              <circle cx="7" cy="7" r="4.8" />
+              <path d="M10.7 10.7L14 14" />
+            </svg>
+            <input id="searchInput" class="search-input" type="search" placeholder="Трек, артист или жанр…" autocomplete="off" />
           </div>
           <div class="chip-scroll" id="filterChipsRow"></div>
         </div>
 
+        <!-- AI Queue Progress -->
         <div class="queue-banner" id="queueBanner">
           <span id="queueText">AI-анализ…</span>
           <div class="queue-bar-track">
@@ -61,208 +102,358 @@
           </div>
         </div>
 
+        <!-- Track List -->
         <div class="track-list" id="trackList"></div>
 
-        <div class="empty-box" id="emptyLibraryBox">
-          <div class="empty-title">Добавьте музыку в библиотеку</div>
-          <div class="empty-sub">Выберите файлы из приложения «Файлы» на iPhone или скачайте треки во вкладке «Скачать». Модель MusicAudioNetV2 определит 5 вайбов и 12 жанров прямо на устройстве.</div>
-          <div class="empty-actions">
-            <button class="btn-add" type="button" id="btnEmptyAdd">+ Выбрать из «Файлов»</button>
-            <button class="btn-secondary" type="button" id="btnEmptyGoDownload">Перейти к загрузке</button>
+        <!-- Empty State (Double-Bezel Card) -->
+        <div class="bezel-shell empty-shell" id="emptyLibraryBox">
+          <div class="bezel-core empty-core">
+            <div class="empty-emblem" aria-hidden="true">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                <path d="M9 18V5l12-2v13" />
+                <circle cx="6" cy="18" r="3" />
+                <circle cx="18" cy="16" r="3" />
+              </svg>
+            </div>
+            <div class="empty-title">Ваша медиатека пуста</div>
+            <div class="empty-sub">Добавьте аудиофайлы из «Файлов» iPhone — нейросеть определит настроение и жанр прямо на устройстве.</div>
+            <div class="empty-actions">
+              <button class="btn-pill-cta" type="button" id="btnEmptyAdd">
+                <span>Выбрать из «Файлов»</span>
+                <span class="btn-cta-circle" aria-hidden="true">
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                    <path d="M8 3v10M3 8h10" />
+                  </svg>
+                </span>
+              </button>
+              <button class="btn-ghost" type="button" id="btnEmptyGoDownload">Как загрузить треки</button>
+            </div>
           </div>
         </div>
       </section>
 
-      <!-- VIEW 2: DOWNLOAD -->
+      <!-- VIEW 2: ADD / IMPORT -->
       <section class="view-panel" id="viewDownload">
-        <div class="section-block">
-          <h1 class="section-title">Скачать музыку</h1>
-          <p class="section-sub">Поиск по открытому каталогу Audius (MP3 сохраняется офлайн в память iPhone) или прямая ссылка на аудиофайл.</p>
+        <div class="page-head">
+          <div>
+            <h1 class="page-title">Добавить музыку</h1>
+            <p class="page-subtitle">Офлайн-импорт в память iPhone + AI-разметка</p>
+          </div>
+        </div>
 
-          <div class="search-row">
-            <input id="dlQueryInput" class="search-input" type="search" placeholder="Название трека / артиста или прямая ссылка .mp3/.m4a…" autocomplete="off" />
-            <button class="btn-add" id="btnDlSearch" type="button">Найти</button>
+        <div class="section-stack">
+          <!-- Primary Local Import Card (Double-Bezel) -->
+          <div class="bezel-shell">
+            <div class="bezel-core import-hero-core">
+              <div class="eyebrow-tag">Лучший способ · Оригиналы</div>
+              <h2 class="card-heading">Импорт из «Файлов» iPhone</h2>
+              <p class="card-desc">Поддерживаются MP3, M4A, WAV, FLAC, AAC и OGG. Треки сохраняются в памяти телефона и играют без интернета.</p>
+              <button class="btn-pill-cta" type="button" id="btnImportHero">
+                <span>Выбрать аудиофайлы</span>
+                <span class="btn-cta-circle" aria-hidden="true">
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                    <path d="M8 3v10M3 8h10" />
+                  </svg>
+                </span>
+              </button>
+
+              <div class="tip-steps">
+                <div class="tip-step">
+                  <span class="step-num num">1</span>
+                  <span>Скачайте песню в Telegram или Safari</span>
+                </div>
+                <div class="tip-step">
+                  <span class="step-num num">2</span>
+                  <span>Нажмите «Поделиться» → «Сохранить в Файлы»</span>
+                </div>
+                <div class="tip-step">
+                  <span class="step-num num">3</span>
+                  <span>Выберите файл здесь — AI определит вайб за 2 сек</span>
+                </div>
+              </div>
+            </div>
           </div>
 
-          <div class="queue-banner" id="dlStatusBanner" style="margin: 8px 0 12px;">
-            <span id="dlStatusText">Готово</span>
-          </div>
+          <!-- Secondary Open Catalog / Direct Link Card -->
+          <div class="bezel-shell">
+            <div class="bezel-core">
+              <div class="eyebrow-tag">Инди-каталог и прямые ссылки</div>
+              <h2 class="card-heading">Поиск Audius или URL</h2>
+              <p class="card-desc">Открытый каталог независимых треков или прямая ссылка на `.mp3` / `.m4a` файл.</p>
 
-          <div id="dlResultsList"></div>
+              <div class="dl-search-row">
+                <input id="dlQueryInput" class="search-input" type="search" placeholder="Артист, трек или https://…/song.mp3" autocomplete="off" />
+                <button class="btn-dl-go" id="btnDlSearch" type="button">Найти</button>
+              </div>
+
+              <div class="queue-banner inline-banner" id="dlStatusBanner">
+                <span id="dlStatusText">Готово</span>
+              </div>
+
+              <div id="dlResultsList"></div>
+            </div>
+          </div>
         </div>
       </section>
 
-      <!-- VIEW 3: OVERVIEW & iOS INSTALL GUIDE -->
+      <!-- VIEW 3: STATS & SETTINGS -->
       <section class="view-panel" id="viewStats">
-        <div class="section-block">
-          <h1 class="section-title">Сводка библиотеки</h1>
-          <p class="section-sub">Распределение треков по 5 категориям настроения (MusicAudioNetV2 INT8).</p>
+        <div class="page-head">
+          <div>
+            <h1 class="page-title">Сводка</h1>
+            <p class="page-subtitle">Аналитика вашей медиатеки · MusicAudioNetV2</p>
+          </div>
+        </div>
 
-          <div class="kpi-strip">
-            <div class="kpi-cell">
-              <div class="kpi-label">Всего треков</div>
-              <div class="kpi-val num" id="statTotalTracks">0</div>
-            </div>
-            <div class="kpi-cell">
-              <div class="kpi-label">Средний темп</div>
-              <div class="kpi-val num" id="statAvgBpm">—</div>
-            </div>
-            <div class="kpi-cell">
-              <div class="kpi-label">Средняя энергия</div>
-              <div class="kpi-val num" id="statAvgEnergy">—</div>
-            </div>
-            <div class="kpi-cell">
-              <div class="kpi-label">Хранилище офлайн</div>
-              <div class="kpi-val num" id="statStorageMb">0 МБ</div>
+        <div class="section-stack">
+          <!-- Dominant Vibe Hero Bento -->
+          <div class="bezel-shell" id="dominantVibeShell">
+            <div class="bezel-core dominant-core">
+              <div class="eyebrow-tag">Главное настроение</div>
+              <div class="dominant-row">
+                <div class="dominant-title" id="statDominantVibe">Добавьте треки</div>
+                <div class="dominant-share num" id="statDominantPct">—</div>
+              </div>
+              <div class="dominant-sub" id="statDominantSub">Нейросеть покажет баланс настроений после анализа библиотеки</div>
             </div>
           </div>
 
-          <h2 class="section-title" style="font-size: 14px; margin-bottom: 10px;">Баланс по 5 вайбам</h2>
-          <div id="statVibeBars"></div>
+          <!-- 2x2 Bento KPI Grid -->
+          <div class="bento-kpi-grid">
+            <div class="bezel-shell kpi-shell">
+              <div class="bezel-core kpi-core">
+                <div class="kpi-label">Треков</div>
+                <div class="kpi-val num" id="statTotalTracks">0</div>
+              </div>
+            </div>
+            <div class="bezel-shell kpi-shell">
+              <div class="bezel-core kpi-core">
+                <div class="kpi-label">Средний темп</div>
+                <div class="kpi-val num" id="statAvgBpm">—</div>
+              </div>
+            </div>
+            <div class="bezel-shell kpi-shell">
+              <div class="bezel-core kpi-core">
+                <div class="kpi-label">Энергия</div>
+                <div class="kpi-val num" id="statAvgEnergy">—</div>
+              </div>
+            </div>
+            <div class="bezel-shell kpi-shell">
+              <div class="bezel-core kpi-core">
+                <div class="kpi-label">Память офлайн</div>
+                <div class="kpi-val num" id="statStorageMb">0 МБ</div>
+              </div>
+            </div>
+          </div>
 
-          <div style="margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--border);">
-            <h2 class="section-title" style="font-size: 14px;">Установка на iPhone 12</h2>
-            <p class="section-sub" style="margin-bottom: 12px;">
-              1. Откройте эту страницу в <b>Safari</b> на iPhone.<br />
-              2. Нажмите <b>«Поделиться»</b> (квадрат со стрелкой вверх внизу экрана).<br />
-              3. Выберите <b>«На экран „Домой“» (Add to Home Screen)</b>.<br />
-              Приложение и модель ONNX (5.3 МБ) закэшируются на телефоне и будут работать даже без интернета.
-            </p>
-            <button class="btn-secondary" id="btnClearAll" type="button" style="color: #e5566f;">Очистить офлайн-библиотеку</button>
+          <!-- 5 Vibes Interactive Breakdown -->
+          <div class="bezel-shell">
+            <div class="bezel-core">
+              <div class="card-head-row">
+                <h2 class="card-heading">Баланс по 5 вайбам</h2>
+                <span class="card-hint">Нажмите для фильтра</span>
+              </div>
+              <div id="statVibeBars"></div>
+            </div>
+          </div>
+
+          <!-- iOS Tip & Danger Zone -->
+          <div class="bezel-shell">
+            <div class="bezel-core">
+              <h2 class="card-heading">Приложение на iPhone</h2>
+              <p class="card-desc">
+                В <b>Safari</b> нажмите <b>«Поделиться»</b> → <b>«На экран „Домой“»</b>. Плеер и модель ONNX сохраняются локально и работают без интернета и при блокировке экрана.
+              </p>
+              <button class="btn-danger-outline" id="btnClearAll" type="button">Очистить офлайн-библиотеку</button>
+            </div>
           </div>
         </div>
       </section>
     </main>
 
-    <!-- Bottom Sticky Mini-Player + Tab Navigation -->
+    <!-- Bottom Floating Glass Mini-Player + Frosted Tab Bar -->
     <div class="bottom-dock">
       <div class="mini-player" id="miniPlayer">
-        <div class="mini-progress-track">
-          <div class="mini-progress-fill" id="miniProgressFill"></div>
-        </div>
         <div class="mini-inner">
+          <div class="mini-art" id="miniArt" aria-hidden="true">
+            <span class="eq-mini"><i></i><i></i><i></i></span>
+          </div>
           <div class="mini-info" id="miniOpenSheet">
             <div class="mini-title" id="miniTitle">Нет активного трека</div>
             <div class="mini-sub" id="miniSub">—</div>
           </div>
           <div class="mini-controls">
-            <button class="icon-btn" id="btnMiniPlay" type="button" aria-label="Play/Pause">
-              <svg id="miniPlaySvg" width="18" height="18" viewBox="0 0 16 16" fill="currentColor">
-                <path d="M4 2.5l10 5.5-10 5.5V2.5z" />
+            <button class="mini-icon-btn" id="btnMiniPlay" type="button" aria-label="Воспроизвести / Пауза">
+              <svg id="miniPlaySvg" width="19" height="19" viewBox="0 0 16 16" fill="currentColor">
+                <path d="M4.2 2.4l9.6 5.6-9.6 5.6V2.4z" />
               </svg>
-              <svg id="miniPauseSvg" width="18" height="18" viewBox="0 0 16 16" fill="currentColor" style="display:none;">
-                <path d="M3 2.5h3.5v11H3v-11zm6.5 0H13v11H9.5v-11z" />
+              <svg id="miniPauseSvg" width="19" height="19" viewBox="0 0 16 16" fill="currentColor" style="display:none;">
+                <path d="M3.2 2.5h3.2v11H3.2v-11zm6.4 0h3.2v11H9.6v-11z" />
               </svg>
             </button>
-            <button class="icon-btn" id="btnMiniNext" type="button" aria-label="Next">
-              <svg width="17" height="17" viewBox="0 0 16 16" fill="currentColor">
-                <path d="M3 2.5l8 5.5-8 5.5V2.5zm8.5 0H13v11h-1.5v-11z" />
+            <button class="mini-icon-btn" id="btnMiniNext" type="button" aria-label="Следующий трек">
+              <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor">
+                <path d="M2.8 2.6L10.4 8l-7.6 5.4V2.6zm8.6 0H13v10.8h-1.6V2.6z" />
               </svg>
             </button>
           </div>
         </div>
+        <div class="mini-progress-track">
+          <div class="mini-progress-fill" id="miniProgressFill"></div>
+        </div>
       </div>
 
-      <nav class="bottom-nav">
+      <nav class="bottom-nav" aria-label="Навигация">
         <button class="nav-tab active" data-target="viewLibrary" type="button">
-          <svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
-            <path d="M2 3.5h12M2 8h12M2 12.5h8" stroke-linecap="round" />
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3.5 5h13M3.5 10h13M3.5 15h8.5" />
           </svg>
-          <span>Библиотека</span>
+          <span>Медиатека</span>
         </button>
         <button class="nav-tab" data-target="viewDownload" type="button">
-          <svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M8 2v8.5M4.5 7.5L8 11l3.5-3.5M2.5 13.5h11" />
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="10" cy="10" r="7.2" />
+            <path d="M10 6.8v6.4M6.8 10h6.4" />
           </svg>
-          <span>Скачать</span>
+          <span>Добавить</span>
         </button>
         <button class="nav-tab" data-target="viewStats" type="button">
-          <svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-            <path d="M3 13V8M8 13V3M13 13V6" />
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+            <path d="M4.5 16v-5.5M10 16V4.5M15.5 16V9" />
           </svg>
           <span>Сводка</span>
         </button>
       </nav>
     </div>
 
-    <!-- Full-Screen Player & AI Inspector Sheet -->
-    <aside class="sheet-backdrop" id="playerSheet">
+    <!-- Full-Screen Now Playing & AI Inspector Sheet -->
+    <aside class="sheet-backdrop" id="playerSheet" aria-label="Плеер">
+      <div class="sheet-ambient" aria-hidden="true"></div>
+      <div class="sheet-grab" aria-hidden="true"><span></span></div>
+
       <div class="sheet-header">
-        <button class="btn-secondary" id="btnCloseSheet" type="button" style="height: 30px; padding: 0 10px;">↓ Свернуть</button>
-        <span style="font-size: 12px; color: var(--muted);" id="sheetMetaBadge">AI Inspector</span>
-        <button class="btn-secondary" id="btnDeleteTrack" type="button" style="height: 30px; padding: 0 10px; color: #e5566f;">Удалить</button>
+        <button class="sheet-circle-btn" id="btnCloseSheet" type="button" aria-label="Свернуть плеер">
+          <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3.5 6l4.5 4.5L12.5 6" />
+          </svg>
+        </button>
+
+        <div class="sheet-segment" role="tablist">
+          <button class="seg-btn active" data-sheet-tab="player" type="button">Плеер</button>
+          <button class="seg-btn" data-sheet-tab="ai" type="button">AI-анализ</button>
+        </div>
+
+        <button class="sheet-circle-btn danger" id="btnDeleteTrack" type="button" aria-label="Удалить трек">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2.5 4.5h11M6 4.5V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5M4.5 4.5l.6 8.5a1 1 0 0 0 1 .9h3.8a1 1 0 0 0 1-.9l.6-8.5" />
+          </svg>
+        </button>
       </div>
 
       <div class="sheet-body">
-        <div class="viz-card" id="sheetVizCard">
-          <div style="display:flex; justify-content:space-between; align-items:flex-start;">
-            <div>
-              <div style="font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em;">Категория / Вайб</div>
-              <div style="font-size: 17px; font-weight: 600; margin-top: 2px;" id="sheetVibeTitle">—</div>
-            </div>
-            <div class="num" style="font-size: 20px; font-weight: 600;" id="sheetVibePct">—</div>
-          </div>
-          <div class="viz-bars" id="sheetVizBars"></div>
-        </div>
+        <!-- TAB A: NOW PLAYING STAGE -->
+        <div class="sheet-pane active" id="sheetPanePlayer">
+          <div class="bezel-shell stage-shell">
+            <div class="bezel-core viz-card" id="sheetVizCard">
+              <div class="stage-top">
+                <div class="stage-vibe-wrap">
+                  <span class="stage-eyebrow">Настроение AI</span>
+                  <div class="stage-vibe-title" id="sheetVibeTitle">—</div>
+                </div>
+                <div class="stage-pct num" id="sheetVibePct">—</div>
+              </div>
 
-        <div style="margin-bottom: 6px;">
-          <div style="font-size: 17px; font-weight: 600;" id="sheetTrackTitle">Трек не выбран</div>
-          <div style="font-size: 13px; color: var(--muted); margin-top: 2px;" id="sheetTrackArtist">—</div>
-          <div class="num" style="font-size: 11.5px; color: var(--faint); margin-top: 3px;" id="sheetTrackDsp">—</div>
-        </div>
+              <div class="viz-bars" id="sheetVizBars"></div>
 
-        <!-- Touch Seek Bar -->
-        <div class="seek-wrap">
-          <div class="seek-touch-area" id="seekTouchArea">
-            <div class="seek-rail">
-              <div class="seek-fill" id="seekFill"></div>
-              <div class="seek-knob" id="seekKnob"></div>
+              <div class="stage-foot">
+                <span class="stage-dsp num" id="sheetTrackDsp">—</span>
+              </div>
             </div>
           </div>
-          <div class="seek-times">
-            <span id="seekCurText">00:00</span>
-            <span id="seekDurText">00:00</span>
+
+          <div class="now-meta">
+            <div class="now-title" id="sheetTrackTitle">Трек не выбран</div>
+            <div class="now-artist" id="sheetTrackArtist">—</div>
+          </div>
+
+          <!-- Touch Seek Bar -->
+          <div class="seek-wrap">
+            <div class="seek-touch-area" id="seekTouchArea">
+              <div class="seek-rail">
+                <div class="seek-fill" id="seekFill"></div>
+                <div class="seek-knob" id="seekKnob"></div>
+              </div>
+            </div>
+            <div class="seek-times num">
+              <span id="seekCurText">00:00</span>
+              <span id="seekDurText">00:00</span>
+            </div>
+          </div>
+
+          <!-- Transport Controls -->
+          <div class="transport-row">
+            <button class="transport-sub-btn" id="btnSheetShuffle" type="button" aria-label="Случайный трек" title="Случайный трек">
+              <svg width="19" height="19" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2 4.5h2.5c1.5 0 2.5 1.5 3.5 3.5s2 3.5 3.5 3.5H14" />
+                <path d="M12 9.5l2 2-2 2" />
+                <path d="M2 11.5h2.5c1.1 0 2-.8 2.7-2" />
+                <path d="M9.3 6.5c.7-1.2 1.5-2 2.2-2H14" />
+                <path d="M12 2.5l2 2-2 2" />
+              </svg>
+            </button>
+
+            <button class="transport-btn" id="btnSheetPrev" type="button" aria-label="Предыдущий трек">
+              <svg width="24" height="24" viewBox="0 0 16 16" fill="currentColor">
+                <path d="M3 2.5h1.8v11H3v-11zm10 0L5.5 8l7.5 5.5V2.5z" />
+              </svg>
+            </button>
+
+            <button class="btn-play-main" id="btnSheetPlay" type="button" aria-label="Воспроизвести / Пауза">
+              <svg id="sheetPlaySvg" width="24" height="24" viewBox="0 0 16 16" fill="currentColor">
+                <path d="M4.5 2.3l9.7 5.7-9.7 5.7V2.3z" />
+              </svg>
+              <svg id="sheetPauseSvg" width="24" height="24" viewBox="0 0 16 16" fill="currentColor" style="display:none;">
+                <path d="M3.5 2.4h3.3v11.2H3.5V2.4zm5.7 0h3.3v11.2H9.2V2.4z" />
+              </svg>
+            </button>
+
+            <button class="transport-btn" id="btnSheetNext" type="button" aria-label="Следующий трек">
+              <svg width="24" height="24" viewBox="0 0 16 16" fill="currentColor">
+                <path d="M3 2.5L10.5 8 3 13.5V2.5zm8.2 0H13v11h-1.8v-11z" />
+              </svg>
+            </button>
+
+            <button class="transport-sub-btn" id="btnOpenAiTab" type="button" aria-label="AI-анализ" title="AI-анализ">
+              <svg width="19" height="19" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                <path d="M3 13V9M8 13V3M13 13V6.5" />
+              </svg>
+            </button>
           </div>
         </div>
 
-        <!-- Transport Controls -->
-        <div class="transport-row">
-          <button class="icon-btn" id="btnSheetPrev" type="button" aria-label="Previous">
-            <svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor">
-              <path d="M3 2.5h1.8v11H3v-11zm10 0L5.5 8l7.5 5.5V2.5z" />
-            </svg>
-          </button>
-          <button class="btn-play-main" id="btnSheetPlay" type="button" aria-label="Play/Pause">
-            <svg id="sheetPlaySvg" width="20" height="20" viewBox="0 0 16 16" fill="currentColor">
-              <path d="M4.5 2.5l9.5 5.5-9.5 5.5V2.5z" />
-            </svg>
-            <svg id="sheetPauseSvg" width="20" height="20" viewBox="0 0 16 16" fill="currentColor" style="display:none;">
-              <path d="M3.5 2.5H7v11H3.5v-11zm5.5 0h3.5v11H9v-11z" />
-            </svg>
-          </button>
-          <button class="icon-btn" id="btnSheetNext" type="button" aria-label="Next">
-            <svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor">
-              <path d="M3 2.5L10.5 8 3 13.5V2.5zm8.2 0H13v11h-1.8v-11z" />
-            </svg>
-          </button>
-        </div>
+        <!-- TAB B: AI BREAKDOWN -->
+        <div class="sheet-pane" id="sheetPaneAi">
+          <div class="bezel-shell" style="margin-bottom: 14px;">
+            <div class="bezel-core">
+              <div class="eyebrow-tag">MusicAudioNetV2 · 5 классов</div>
+              <h2 class="card-heading" style="margin-bottom: 14px;">Настроение трека</h2>
+              <div id="sheetVibesList"></div>
+            </div>
+          </div>
 
-        <!-- 5 Vibes Breakdown -->
-        <div style="margin-top: 10px;">
-          <div style="font-size: 11.5px; color: var(--muted); font-weight: 600; margin-bottom: 8px;">НАСТРОЕНИЕ (5 КЛАССОВ)</div>
-          <div id="sheetVibesList"></div>
-        </div>
-
-        <!-- Top-5 Genres Breakdown -->
-        <div style="margin-top: 14px;">
-          <div style="font-size: 11.5px; color: var(--muted); font-weight: 600; margin-bottom: 8px;">ТОП-5 ЖАНРОВ</div>
-          <div id="sheetGenresList"></div>
+          <div class="bezel-shell">
+            <div class="bezel-core">
+              <div class="eyebrow-tag">12 жанров · Топ-5</div>
+              <h2 class="card-heading" style="margin-bottom: 14px;">Жанровый профиль</h2>
+              <div id="sheetGenresList"></div>
+            </div>
+          </div>
         </div>
       </div>
     </aside>
   </div>
 
   <audio id="audioEl" playsinline preload="auto" loop></audio>
-  <script src="./app.js?v=11"></script>
+  <script src="./app.js?v=12"></script>
 </body>
 </html>
