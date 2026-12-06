@@ -1609,6 +1609,11 @@ function startVisualizerLoop() {
       return;
     }
 
+    if (isSwipeInteracting) {
+      vizRafId = requestAnimationFrame(tick);
+      return;
+    }
+
     const time = audioEl.currentTime || 0;
     const bpm = track?.bpm || 110;
     const energy = track?.energy || 0.75;
@@ -1690,8 +1695,9 @@ function initSeekEvents() {
   area.addEventListener("pointercancel", () => { isUserSeeking = false; });
 }
 
-// ==================== Tactile iOS Swipe Gestures ====================
+// ==================== Tactile 60 FPS iOS Swipe Gestures ====================
 let lastMiniSwipeAt = 0;
+let isSwipeInteracting = false;
 
 function initSwipeGestures() {
   const sheet = document.getElementById("playerSheet");
@@ -1699,6 +1705,7 @@ function initSwipeGestures() {
   const stageShell = document.getElementById("sheetStageShell");
   const panePlayer = document.getElementById("sheetPanePlayer");
   const mini = document.getElementById("miniPlayer");
+  const miniInner = mini ? mini.querySelector(".mini-inner") : null;
 
   if (sheet) {
     let startX = 0;
@@ -1707,12 +1714,27 @@ function initSwipeGestures() {
     let mode = null; // "close" | "track" | "ignore"
     let lastDx = 0;
     let lastDy = 0;
+    let moveRaf = 0;
+    let isTrackAnimating = false;
+    let isClosingAnimating = false;
+
+    const cancelMoveRaf = () => {
+      if (moveRaf) {
+        cancelAnimationFrame(moveRaf);
+        moveRaf = 0;
+      }
+    };
 
     const resetSheetDrag = () => {
+      cancelMoveRaf();
+      isSwipeInteracting = false;
       sheet.classList.remove("dragging");
-      sheet.style.transform = "";
-      if (stageShell) {
-        stageShell.classList.remove("swiping");
+      if (!isClosingAnimating) {
+        sheet.style.transform = "";
+        sheet.style.opacity = "";
+      }
+      if (stageShell && !isTrackAnimating) {
+        stageShell.classList.remove("swiping", "swipe-exit");
         stageShell.style.transform = "";
         stageShell.style.opacity = "";
       }
@@ -1721,9 +1743,63 @@ function initSwipeGestures() {
       lastDy = 0;
     };
 
+    const animateStageTrackSwitch = (dir) => {
+      // dir: 1 = next (swipe left, exits left -> enters from right), -1 = prev (swipe right, exits right -> enters from left)
+      if (!stageShell) {
+        playAdjacent(dir);
+        return;
+      }
+      isTrackAnimating = true;
+      const exitSign = dir > 0 ? -1 : 1;
+      const enterSign = -exitSign;
+
+      stageShell.classList.remove("swiping");
+      stageShell.classList.add("swipe-exit");
+      stageShell.style.transform = `translate3d(${exitSign * 115}%, 0, 0) scale(0.94)`;
+      stageShell.style.opacity = "0";
+
+      setTimeout(() => {
+        playAdjacent(dir);
+
+        // Place card on opposite side without transition, then spring cleanly to center
+        stageShell.classList.remove("swipe-exit");
+        stageShell.classList.add("swiping");
+        stageShell.style.transform = `translate3d(${enterSign * 78}%, 0, 0) scale(0.95)`;
+        stageShell.style.opacity = "0";
+
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            stageShell.classList.remove("swiping");
+            stageShell.style.transform = "translate3d(0, 0, 0) scale(1)";
+            stageShell.style.opacity = "1";
+            setTimeout(() => {
+              stageShell.style.transform = "";
+              stageShell.style.opacity = "";
+              isTrackAnimating = false;
+            }, 330);
+          });
+        });
+      }, 190);
+    };
+
+    const animateSheetSwipeClose = () => {
+      isClosingAnimating = true;
+      sheet.classList.remove("dragging");
+      sheet.classList.add("closing-swipe");
+      sheet.style.transform = "translate3d(0, 100%, 0)";
+      sheet.style.opacity = "0";
+
+      setTimeout(() => {
+        sheet.classList.remove("open", "closing-swipe");
+        sheet.style.transform = "";
+        sheet.style.opacity = "";
+        isClosingAnimating = false;
+      }, 280);
+    };
+
     sheet.addEventListener("touchstart", (e) => {
-      if (!sheet.classList.contains("open") || !e.touches || e.touches.length !== 1) return;
-      if (e.target && typeof e.target.closest === "function" && e.target.closest("#seekTouchArea")) {
+      if (!sheet.classList.contains("open") || isTrackAnimating || isClosingAnimating || !e.touches || e.touches.length !== 1) return;
+      if (e.target && typeof e.target.closest === "function" && e.target.closest("#seekTouchArea, button")) {
         mode = "ignore";
         return;
       }
@@ -1737,21 +1813,23 @@ function initSwipeGestures() {
     }, { passive: true });
 
     sheet.addEventListener("touchmove", (e) => {
-      if (mode === "ignore" || !e.touches || e.touches.length !== 1) return;
+      if (mode === "ignore" || isTrackAnimating || isClosingAnimating || !e.touches || e.touches.length !== 1) return;
       const touch = e.touches[0];
       const dx = touch.clientX - startX;
       const dy = touch.clientY - startY;
 
       if (!mode) {
-        if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
-        const canCloseDown = dy > 0 && dy > Math.abs(dx) * 1.2 && (!sheetBody || sheetBody.scrollTop <= 2);
-        const canSwipeTrack = Math.abs(dx) > Math.abs(dy) * 1.25 && panePlayer && panePlayer.classList.contains("active");
-        if (canCloseDown) {
-          mode = "close";
-          sheet.classList.add("dragging");
-        } else if (canSwipeTrack && stageShell) {
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        const canCloseDown = dy > 0 && dy > Math.abs(dx) * 1.15 && (!sheetBody || sheetBody.scrollTop <= 2);
+        const canSwipeTrack = Math.abs(dx) > Math.abs(dy) * 1.1 && panePlayer && panePlayer.classList.contains("active");
+        if (canSwipeTrack && stageShell) {
           mode = "track";
+          isSwipeInteracting = true;
           stageShell.classList.add("swiping");
+        } else if (canCloseDown) {
+          mode = "close";
+          isSwipeInteracting = true;
+          sheet.classList.add("dragging");
         } else {
           mode = "ignore";
           return;
@@ -1759,21 +1837,35 @@ function initSwipeGestures() {
       }
 
       if (mode === "close") {
-        const clampedY = Math.max(0, dy);
-        lastDy = clampedY;
-        sheet.style.transform = `translate3d(0, ${clampedY}px, 0)`;
+        lastDy = Math.max(0, dy);
         if (e.cancelable) e.preventDefault();
+        if (!moveRaf) {
+          moveRaf = requestAnimationFrame(() => {
+            moveRaf = 0;
+            if (mode !== "close") return;
+            sheet.style.transform = `translate3d(0, ${lastDy.toFixed(1)}px, 0)`;
+          });
+        }
       } else if (mode === "track" && stageShell) {
         lastDx = dx;
-        const shift = dx * 0.45;
-        const fade = Math.max(0.55, 1 - Math.abs(dx) / 420);
-        stageShell.style.transform = `translate3d(${shift.toFixed(1)}px, 0, 0)`;
-        stageShell.style.opacity = fade.toFixed(2);
         if (e.cancelable) e.preventDefault();
+        if (!moveRaf) {
+          moveRaf = requestAnimationFrame(() => {
+            moveRaf = 0;
+            if (mode !== "track") return;
+            const shift = lastDx * 0.92;
+            const rot = Math.max(-7, Math.min(7, lastDx * 0.022));
+            const fade = Math.max(0.45, 1 - Math.abs(lastDx) / 360);
+            stageShell.style.transform = `translate3d(${shift.toFixed(1)}px, 0, 0) rotate(${rot.toFixed(2)}deg)`;
+            stageShell.style.opacity = fade.toFixed(2);
+          });
+        }
       }
     }, { passive: false });
 
     const finishSheetTouch = () => {
+      cancelMoveRaf();
+      isSwipeInteracting = false;
       if (!mode || mode === "ignore") {
         mode = null;
         return;
@@ -1782,18 +1874,26 @@ function initSwipeGestures() {
       const curMode = mode;
       const dx = lastDx;
       const dy = lastDy;
-      resetSheetDrag();
+      mode = null;
+      lastDx = 0;
+      lastDy = 0;
 
       if (curMode === "close") {
         const velocity = dy / elapsed;
-        if (dy > 95 || (dy > 38 && velocity > 0.45)) {
-          sheet.classList.remove("open");
+        if (dy > 90 || (dy > 34 && velocity > 0.38)) {
+          animateSheetSwipeClose();
+        } else {
+          sheet.classList.remove("dragging");
+          sheet.style.transform = "";
         }
       } else if (curMode === "track") {
         const velocity = Math.abs(dx) / elapsed;
-        if (Math.abs(dx) > 62 || (Math.abs(dx) > 30 && velocity > 0.42)) {
-          if (dx < 0) playAdjacent(1);
-          else playAdjacent(-1);
+        if (Math.abs(dx) > 56 || (Math.abs(dx) > 24 && velocity > 0.32)) {
+          animateStageTrackSwitch(dx < 0 ? 1 : -1);
+        } else if (stageShell) {
+          stageShell.classList.remove("swiping");
+          stageShell.style.transform = "";
+          stageShell.style.opacity = "";
         }
       }
     };
@@ -1803,21 +1903,59 @@ function initSwipeGestures() {
   }
 
   if (mini) {
+    const targetEl = miniInner || mini;
     let mStartX = 0;
     let mStartY = 0;
     let mStartTime = 0;
     let mMode = null;
     let mDx = 0;
+    let mRaf = 0;
+    let mAnimating = false;
 
     const resetMiniDrag = () => {
-      mini.classList.remove("swiping");
-      mini.style.transform = "";
+      if (mRaf) {
+        cancelAnimationFrame(mRaf);
+        mRaf = 0;
+      }
+      targetEl.classList.remove("swiping");
+      if (!mAnimating) {
+        targetEl.style.transform = "";
+        targetEl.style.opacity = "";
+      }
       mMode = null;
       mDx = 0;
     };
 
+    const animateMiniSwitch = (dir) => {
+      mAnimating = true;
+      const exitSign = dir > 0 ? -1 : 1;
+      targetEl.classList.remove("swiping");
+      targetEl.style.transform = `translate3d(${exitSign * 70}px, 0, 0)`;
+      targetEl.style.opacity = "0";
+
+      setTimeout(() => {
+        playAdjacent(dir);
+        targetEl.classList.add("swiping");
+        targetEl.style.transform = `translate3d(${-exitSign * 50}px, 0, 0)`;
+        targetEl.style.opacity = "0";
+
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            targetEl.classList.remove("swiping");
+            targetEl.style.transform = "translate3d(0, 0, 0)";
+            targetEl.style.opacity = "1";
+            setTimeout(() => {
+              targetEl.style.transform = "";
+              targetEl.style.opacity = "";
+              mAnimating = false;
+            }, 260);
+          });
+        });
+      }, 140);
+    };
+
     mini.addEventListener("touchstart", (e) => {
-      if (!e.touches || e.touches.length !== 1) return;
+      if (mAnimating || !e.touches || e.touches.length !== 1) return;
       if (e.target && typeof e.target.closest === "function" && e.target.closest("button")) {
         mMode = "ignore";
         return;
@@ -1830,14 +1968,14 @@ function initSwipeGestures() {
     }, { passive: true });
 
     mini.addEventListener("touchmove", (e) => {
-      if (mMode === "ignore" || !e.touches || e.touches.length !== 1) return;
+      if (mMode === "ignore" || mAnimating || !e.touches || e.touches.length !== 1) return;
       const dx = e.touches[0].clientX - mStartX;
       const dy = e.touches[0].clientY - mStartY;
       if (!mMode) {
-        if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
-        if (Math.abs(dx) > Math.abs(dy) * 1.3) {
+        if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+        if (Math.abs(dx) > Math.abs(dy) * 1.2) {
           mMode = "track";
-          mini.classList.add("swiping");
+          targetEl.classList.add("swiping");
         } else {
           mMode = "ignore";
           return;
@@ -1845,24 +1983,39 @@ function initSwipeGestures() {
       }
       if (mMode === "track") {
         mDx = dx;
-        mini.style.transform = `translate3d(${(dx * 0.35).toFixed(1)}px, 0, 0)`;
         if (e.cancelable) e.preventDefault();
+        if (!mRaf) {
+          mRaf = requestAnimationFrame(() => {
+            mRaf = 0;
+            if (mMode !== "track") return;
+            targetEl.style.transform = `translate3d(${(mDx * 0.72).toFixed(1)}px, 0, 0)`;
+            targetEl.style.opacity = Math.max(0.45, 1 - Math.abs(mDx) / 220).toFixed(2);
+          });
+        }
       }
     }, { passive: false });
 
     mini.addEventListener("touchend", () => {
+      if (mRaf) {
+        cancelAnimationFrame(mRaf);
+        mRaf = 0;
+      }
       if (mMode !== "track") {
         mMode = null;
         return;
       }
       const dx = mDx;
       const elapsed = Math.max(1, Date.now() - mStartTime);
-      resetMiniDrag();
+      mMode = null;
+      mDx = 0;
       lastMiniSwipeAt = Date.now();
       const velocity = Math.abs(dx) / elapsed;
-      if (Math.abs(dx) > 52 || (Math.abs(dx) > 26 && velocity > 0.4)) {
-        if (dx < 0) playAdjacent(1);
-        else playAdjacent(-1);
+      if (Math.abs(dx) > 46 || (Math.abs(dx) > 22 && velocity > 0.34)) {
+        animateMiniSwitch(dx < 0 ? 1 : -1);
+      } else {
+        targetEl.classList.remove("swiping");
+        targetEl.style.transform = "";
+        targetEl.style.opacity = "";
       }
     }, { passive: true });
 

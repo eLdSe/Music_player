@@ -1114,6 +1114,7 @@ html, body {
     var(--specular);
   overflow: hidden;
   pointer-events: auto;
+  touch-action: pan-y;
   transition: transform 0.3s var(--spring);
 }
 
@@ -1127,6 +1128,12 @@ html, body {
   display: flex;
   align-items: center;
   gap: 11px;
+  transition: transform 0.28s var(--spring), opacity 0.22s ease;
+  will-change: transform, opacity;
+}
+
+.mini-inner.swiping {
+  transition: none !important;
 }
 
 .mini-player.swiping {
@@ -1156,6 +1163,10 @@ html, body {
   height: 100%;
   object-fit: cover;
   display: block;
+  pointer-events: none;
+  -webkit-user-drag: none;
+  -webkit-touch-callout: none;
+  user-select: none;
 }
 
 .mini-art.has-cover .eq-mini {
@@ -1401,6 +1412,8 @@ html, body {
   z-index: 2;
   flex: 1;
   overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
   padding: 14px 20px 24px;
 }
@@ -1418,16 +1431,32 @@ html, body {
   will-change: transform;
 }
 
+.sheet-backdrop.closing-swipe {
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease !important;
+}
+
 /* ==================== Now Playing Centerpiece Stage ==================== */
 .stage-shell {
   margin-bottom: 22px;
   border-radius: 28px;
   padding: 6px;
-  transition: transform 0.34s var(--spring), opacity 0.24s ease;
+  touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transition: transform 0.32s var(--spring), opacity 0.22s ease;
 }
 
 .stage-shell.swiping {
   transition: none !important;
+  will-change: transform, opacity;
+}
+
+.stage-shell.swipe-exit {
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease !important;
   will-change: transform, opacity;
 }
 
@@ -1443,6 +1472,8 @@ html, body {
   padding: 18px;
   position: relative;
   overflow: hidden;
+  contain: layout paint;
+  transform: translateZ(0);
   transition: height 0.32s var(--spring);
 }
 
@@ -1452,13 +1483,16 @@ html, body {
 
 .stage-cover-bg {
   position: absolute;
-  inset: -14px;
-  width: calc(100% + 28px);
-  height: calc(100% + 28px);
+  inset: -12px;
+  width: calc(100% + 24px);
+  height: calc(100% + 24px);
   object-fit: cover;
-  filter: blur(26px) saturate(135%);
-  opacity: 0.24;
+  filter: blur(14px) saturate(130%);
+  transform: translateZ(0);
+  opacity: 0.22;
   pointer-events: none;
+  -webkit-user-drag: none;
+  -webkit-touch-callout: none;
   z-index: 0;
 }
 
@@ -1478,6 +1512,7 @@ html, body {
     0 16px 38px rgba(0, 0, 0, 0.55),
     0 0 0 1px rgba(0, 0, 0, 0.4);
   flex-shrink: 0;
+  pointer-events: none;
 }
 
 .stage-cover-img {
@@ -1485,6 +1520,10 @@ html, body {
   height: 100%;
   object-fit: cover;
   display: block;
+  pointer-events: none;
+  -webkit-user-drag: none;
+  -webkit-touch-callout: none;
+  user-select: none;
 }
 
 .viz-card.has-cover .viz-bars {
